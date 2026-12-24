@@ -1,10 +1,16 @@
 # Progress
-_Updated 2026-11-26._
+_Updated 2026-12-24._
 
-Everything under Done is merged into `main` (pull requests 1 to 3, merged
-2026-11-22) and CI is green there. The work under In flight dated
-2026-11-26 is committed on the branch `m4-cutter-detail`, which has not been
-pushed.
+The detailed history of what was built, in the order it was built, with what
+was measured in live Fusion along the way. For a shorter way in, read
+`docs/HANDOFF.md` first.
+
+**This is history, not the current state.** Everything here is merged into
+`main` (pull requests 1 to 11) and CI is green there. Entries read as they
+were written at the time: a branch named in one has since been merged and
+deleted, and "still to do" or "not yet tried" in an entry was true on that
+entry's date and may no longer be. `docs/HANDOFF.md` section 9 says what is
+open now.
 
 ## Done
 - Milestones 0 and 1: probes, scope, scaffold, public repo, CI green on `main`.
@@ -37,7 +43,7 @@ pushed.
   the last program, a double Resume, and an action sent while a program was
   open all behaved as the unit tests describe.
 
-## In flight
+## Built since
 - Acceptance check: the owner ran it on the test folder in the palette and
   reported it good on 2026-11-21.
 - The sweep, first folder (2026-11-21): 39 programs scanned and 3 skipped,
@@ -388,8 +394,9 @@ pushed.
     every version that operations picked.
   - Tests: `test_holding.py` (TestCombinedCuttingData); the in-Fusion
     library test now writes two presets on one tool. In-Fusion: 36 of 36.
-- Import scan file (2026-11-27, branch `mastercam-import`, NOT committed).
-  The Mastercam harvester (a separate Mastercam add-in, outside this repo)
+- Import scan file (2026-11-27, merged as pull request 9).
+  The Mastercam harvester (a separate Mastercam add-in, now in
+  `mastercam-harvester/`; it was outside this repo at the time)
   writes one JSON line per part file; "Import scan file…" reads that file.
   - `toolguru_lib/scan_file.py` reads the file: the last line for a part
     file counts (the harvester adds a line each time it reads a file again),
@@ -434,10 +441,10 @@ pushed.
   - Tests: `test_mastercam.py`, `test_scan_file.py` (pytest, 482 passing),
     `utils.test.ts` (153). In-Fusion: 36 of 36 after the change, with the
     add-in restarted on the new code. No in-Fusion test covers the import:
-    it is pure Python, and its file dialog cannot be driven. The button has
-    not yet been clicked in live Fusion.
+    it is pure Python, and its file dialog cannot be driven. The owner
+    then imported the real harvest file in live Fusion and it worked.
 - Faster refresh, and a palette that is reused (2026-12-23, branch
-  `faster-refresh`, NOT committed). The owner reported Fusion lagging with
+  `faster-refresh`, merged as pull request 11). The owner reported Fusion lagging with
   ToolGuru open. Most of that turned out to be Fusion itself (it hangs on
   its own cloud calls when opening and saving), but two things were ours.
   - Every palette action rebuilds the whole view on Fusion's main thread.
@@ -462,21 +469,23 @@ pushed.
     tally between actions instead of rebuilding it.
 
 ## Next step
-Milestone 4, one slice at a time on `m4-cutter-detail`:
-1. Cutter detail — built, see In flight.
-2. Feeds and speeds as numbers — built, see In flight. Needs a rescan to
-   fill.
-3. Similar tools — built, see In flight.
-4. Holding library — built, see In flight. Milestone 4 is complete.
+Milestones 0 to 4 are complete, and so is the Mastercam import. What is not
+started, and what is open, is listed in `docs/HANDOFF.md` under "Where it
+stands": comparing a program against a standard library in the Hub (milestone
+5), the opt-in swap to standard tools (milestone 6), and organising and naming
+the standard library.
 
-The sweep can carry on to further folders at any time. Later: 5 compare
-a program against the Hub standard (by assembly, with the tool-number
-check); 6 opt-in swap to standard.
+The Mastercam 2022 harvester is in `mastercam-harvester/`. The add-in itself
+has only the generic "Import scan file"; it never talks to Mastercam.
 
-The Mastercam 2022 harvester lives outside this repo. This add-in has only
-the generic "Import scan file" (see In flight); it never talks to Mastercam.
+Added 2026-12-24 (branch `share-ready`): `README.md`, `docs/HANDOFF.md`, the
+harvester's source with its offline checks, and `tools/make_release.py`,
+which builds the ready-to-install zip.
 
 ## Open questions
+_Checked 2026-12-24. Questions that have since been settled were removed; the
+ranked list of open work is in `docs/HANDOFF.md` section 9._
+
 - The import reads a part's unit from the harvester's `part_is_metric`
   (harvester build 4 on), falling back to each tool's own flag for older
   harvests. Every part in the trial was an inch part; a metric part has not
@@ -485,14 +494,12 @@ the generic "Import scan file" (see In flight); it never talks to Mastercam.
   time only. Not compared.
 - Re-saving an old program today moves its "last used" to today. One scanned
   program is in that state. No rule chosen yet.
-- Suppressed operations are skipped. Confirm that is the wanted rule.
-- Spindle speed and feed are stored as Fusion expressions (sometimes formulas);
-  resolve to numbers when the feeds/speeds view is built (milestone 4,
-  slice 2).
 - Stock material per setup: only `job_groupStockMaterial` (a group) found so far.
 - Which tool numbers form the per-job pool (needed for milestone 5).
 - `actions.view` rebuilds the whole tally on every palette action and after
-  every scanned program; revisit for speed once the data is large.
+  every scanned program. It was made about 4.5 times cheaper on 2026-12-23,
+  but still grows with the data; keeping the tally between actions is the
+  next step.
 - Counting a folder with subfolders asks the hub once per folder (about a
   second each) and blocks Fusion while it runs. Not yet tried on a large
   project.

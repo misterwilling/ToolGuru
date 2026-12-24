@@ -1,5 +1,12 @@
 # Scope — ToolGuru
-_From the /jgl-fusion-scope interview, 2026-11-11. Update as decisions change._
+_From the /jgl-fusion-scope interview, 2026-11-11._
+
+> **This is the original scope, kept as it was written.** It still describes
+> what the tool is for and its read-only rule. Three things have changed since:
+> ToolGuru can import Mastercam programs through a scan file written by the
+> harvester in `mastercam-harvester/`; a ready-to-install zip is published for
+> other shops; and the first milestone below was finished long ago. For the
+> current state, decisions and open questions, read `docs/HANDOFF.md`.
 
 ## What this is
 

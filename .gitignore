@@ -34,3 +34,24 @@ webapp/*.tsbuildinfo
 .vscode/
 .idea/
 .DS_Store
+
+# Mastercam harvester: build output, and everything it reads or writes.
+# Its output holds program, machine and tool names from a real shop.
+mastercam-harvester/*.dll
+mastercam-harvester/**/*.dll
+mastercam-harvester/**/*.pdb
+mastercam-harvester/harvest_output/
+mastercam-harvester/**/TestParts/
+mastercam-harvester/**/*.tooldb
+mastercam-harvester/**/*.tooldbbak
+mastercam-harvester/**/*.tooldb-journal
+mastercam-harvester/probe/probe_report*.json
+mastercam-harvester/probe/probe_log*.txt
+mastercam-harvester/probe/tooldb_tests/
+mastercam-harvester/probe/setup_sheet_xml/
+mastercam-harvester/probe/posting_test/
+*.mcam
+*.jsonl
+
+# Release zips are built by tools/make_release.py and attached to GitHub releases
+release/
