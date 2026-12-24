@@ -7,6 +7,11 @@ are the ones to keep in mind. Rules have stable IDs so a review or plan can
 cite one. Tool picks (pytest, Vitest, GitHub Actions) are defaults for a new
 add-in; in an existing one, keep its tools and apply the principles.
 
+**New to this repository? Read `docs/HANDOFF.md` first.** It covers setup
+from nothing, a map of the code, what has been decided and what is open. This
+add-in was scaffolded and audited when it was started, so the "First run"
+steps below are not needed again here.
+
 **First run.** New add-in (no `.manifest`, no `code/`): run `/jgl-fusion-scope`,
 then `/jgl-fusion-scaffold` — don't write the structure by hand. Existing
 add-in: audit before changing anything. Report violations of PY-1..6 and API-*
@@ -29,10 +34,12 @@ first pass.
 
 - **DONE-1** — A change is done when the Python and webapp unit tests pass,
   `webapp/` is rebuilt if anything under `webapp/src/` changed (BUILD-1), and
-  each new behavior has a test that would fail without it. If Fusion-API code
-  changed, the integration tests have been re-run and the updated
-  `fusion_test_results.json` is part of the change (TEST-4). Report what ran
-  and what it printed; say plainly if something couldn't be run.
+  each new behavior has a test that would fail without it. If any `.py` file
+  under `code/` changed, other than the unit tests in `code/<prefix>_tests/`,
+  the integration tests have been re-run and the updated
+  `fusion_test_results.json` is part of the change (TEST-4): the hash CI checks
+  covers all of them, not only the files that call the Fusion API. Report what
+  ran and what it printed; say plainly if something couldn't be run.
 
 ## Working autonomously
 
@@ -176,6 +183,8 @@ webhook URLs. A secret that reaches a chat or git history can't be taken back.
 
 ## Where the rest lives
 
+- **Picking this repository up with no other context → `docs/HANDOFF.md`.**
+  Setup from nothing, a map of the code, what has been decided, what is open.
 - Code patterns (manifest, launcher, palette, bridge, picking, preview,
   joints, custom features, workspaces, test architecture) → `ARCHITECTURE.md`
 - Testing craft, mocking, coverage, CI, pre-push hook, dependencies,
@@ -188,6 +197,7 @@ webhook URLs. A secret that reaches a chat or git history can't be taken back.
 ## Project context
 _From /jgl-fusion-scope on 2026-11-11. Detail in docs/SCOPE.md._
 
+- **New here?** Read `docs/HANDOFF.md` first.
 - **What this is:** ToolGuru — scans past CAM programs, collects the tools they
   used, collapses duplicates, tallies usage and shows near-duplicates, so a
   standard tool library can be chosen from evidence.
@@ -196,7 +206,11 @@ _From /jgl-fusion-scope on 2026-11-11. Detail in docs/SCOPE.md._
   without saving). Writes only its own database and its own tool libraries.
 - **Persistence:** one SQLite file in the user's home directory, with a
   settings file beside it; nothing on documents, nothing in the repo.
-- **First milestone:** "Scan active document", the Tally screen, and a reset
-  that backs the data up first.
+- **Status:** version 0.1.0. Scanning, the tally, cutter detail, similar
+  cutters, the holding library, saved databases and the Mastercam import all
+  work. What is open is in `docs/HANDOFF.md` under "Where it stands".
 - **Public repo:** no machine names, program names, project names or hub ids in
   code, tests, fixtures or docs.
+- **Mastercam:** `mastercam-harvester/` is a separate add-in for Mastercam 2022
+  that writes a scan file; ToolGuru's "Import scan file" reads it. ToolGuru
+  itself never talks to Mastercam, and never writes Mastercam tools to Fusion.

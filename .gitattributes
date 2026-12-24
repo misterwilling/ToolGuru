@@ -1,0 +1,2 @@
+# Windows batch files must keep Windows line endings wherever the repo is cloned.
+*.cmd text eol=crlf
