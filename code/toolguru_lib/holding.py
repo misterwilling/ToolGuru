@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterator
+from functools import lru_cache
 
 from toolguru_lib.detail import breakdown, most_used_first, usual
 from toolguru_lib.tally import split_assemblies
@@ -46,10 +48,17 @@ def _scanned_key(row: dict) -> str:
     return row.get('original_cutter_key', row['cutter_key'])
 
 
+@lru_cache(maxsize=4096)
+def _has_source(cutter_fields: str) -> bool:
+    """Whether a cutter's stored geometry names another CAM system. Asked
+    for every row on every refresh, and the rows of one cutter share one
+    string, so the answer is remembered."""
+    return bool(json.loads(cutter_fields).get('source'))
+
+
 def _from_fusion(row: dict) -> bool:
     """True when the row's tool was scanned in Fusion, not read elsewhere."""
-    scanned = row.get('original_cutter_fields', row['cutter_fields'])
-    return not json.loads(scanned).get('source')
+    return not _has_source(row.get('original_cutter_fields', row['cutter_fields']))
 
 
 def writable(rows: list[dict]) -> set[str]:
@@ -171,22 +180,53 @@ def entry(group: list[dict], wanted: str | None,
             'tool_json': json.dumps(tool)}
 
 
-def entries(rows: list[dict], picks: dict[str, str | None],
-            tolerance_mm: float) -> dict[str, dict]:
-    """The tools to write, by tally line. `picks` maps a scanned cutter's
-    key to the assembly chosen for it, or None for the usual one. A line is
-    picked when any cutter it stands for is; a pick for a cutter that is no
-    longer in the data is ignored."""
+def assembly_for(group: list[dict], wanted: str | None,
+                 tolerance_mm: float) -> str | None:
+    """The key of the assembly one cutter is, or would be, written in: what
+    `entry` reports, without building the tool. None when it has no Fusion
+    scan to write from."""
+    group = [row for row in group if _from_fusion(row)]
+    if not group:
+        return None
+    return _choose(group, wanted, tolerance_mm)[0]['assembly_key']
+
+
+def _picked(rows: list[dict], picks: dict[str, str | None]
+            ) -> Iterator[tuple[str, list[dict], str | None]]:
+    """Each picked tally line: its key, its rows, and the assembly asked
+    for (None for the usual one). `picks` maps a scanned cutter's key to
+    the assembly chosen for it. A line is picked when any cutter it stands
+    for is; a pick for a cutter that is no longer in the data is ignored."""
     groups: dict[str, list[dict]] = {}
     for row in rows:
         groups.setdefault(row['cutter_key'], []).append(row)
-    chosen: dict[str, dict] = {}
     for cutter_key, group in groups.items():
         picked = sorted({_scanned_key(row) for row in group} & picks.keys())
-        if not picked:
-            continue
-        wanted = next((picks[key] for key in picked if picks[key] is not None), None)
+        if picked:
+            yield cutter_key, group, next(
+                (picks[key] for key in picked if picks[key] is not None), None)
+
+
+def chosen(rows: list[dict], picks: dict[str, str | None],
+           tolerance_mm: float) -> dict[str, str]:
+    """Which lines will be written, each with the assembly it is written
+    in. The same lines and assemblies as `entries`, without building the
+    tools: this is all a refresh of the palette needs, and building every
+    ticked tool on every click made each click slow."""
+    lines: dict[str, str] = {}
+    for cutter_key, group, wanted in _picked(rows, picks):
+        assembly_key = assembly_for(group, wanted, tolerance_mm)
+        if assembly_key is not None:
+            lines[cutter_key] = assembly_key
+    return lines
+
+
+def entries(rows: list[dict], picks: dict[str, str | None],
+            tolerance_mm: float) -> dict[str, dict]:
+    """The tools to write, by tally line (see `_picked` for which lines)."""
+    tools: dict[str, dict] = {}
+    for cutter_key, group, wanted in _picked(rows, picks):
         written = entry(group, wanted, tolerance_mm)
         if written is not None:
-            chosen[cutter_key] = written
-    return chosen
+            tools[cutter_key] = written
+    return tools

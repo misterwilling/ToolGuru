@@ -436,6 +436,30 @@ pushed.
     add-in restarted on the new code. No in-Fusion test covers the import:
     it is pure Python, and its file dialog cannot be driven. The button has
     not yet been clicked in live Fusion.
+- Faster refresh, and a palette that is reused (2026-12-23, branch
+  `faster-refresh`, NOT committed). The owner reported Fusion lagging with
+  ToolGuru open. Most of that turned out to be Fusion itself (it hangs on
+  its own cloud calls when opening and saving), but two things were ours.
+  - Every palette action rebuilds the whole view on Fusion's main thread.
+    With 5,911 operations and 234 cutters ticked that took about 730 ms a
+    click. `view` built every ticked tool, presets and all, just to know
+    which lines to tick; it now asks `holding.chosen` for the lines and
+    their assemblies and leaves building to "Write holding library". It
+    also loaded every row's full tool record; `Store.observation_rows(
+    tools=False)` leaves that out and `with_tools` adds it back for the one
+    open cutter. Now about 160 ms, with the same view and the same written
+    tools (checked on a scratch copy of the owner's data).
+  - Opening the palette deleted it and made a new one. Each new one cost
+    Fusion a browser process and about 55 graphics-driver threads that it
+    never gives back. `entry.show_palette` now makes it once per load of
+    the add-in and shows the same one again; closing only hides it. A
+    rebuilt webapp is picked up when the add-in is restarted.
+  - Tests: `test_refresh.py` (pytest, 505 passing), in-Fusion
+    `test_palette.py` (38 of 38). In live Fusion, opening the palette six
+    times left it the same palette with one listener.
+  - What is left of a refresh is mostly reading 5,911 rows and tallying
+    them. It still grows with the data; the next step would be to keep the
+    tally between actions instead of rebuilding it.
 
 ## Next step
 Milestone 4, one slice at a time on `m4-cutter-detail`:

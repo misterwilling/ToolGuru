@@ -223,15 +223,39 @@ class Store:
         return {'documents': documents, 'observations': observations,
                 'cutters': cutters}
 
-    def observation_rows(self) -> list[dict]:
-        """Every observation joined with its document's name and dates."""
+    def observation_rows(self, tools: bool = True) -> list[dict]:
+        """Every observation joined with its document's name and dates.
+
+        A row's `tool_json` is the whole tool as it was scanned, and is by
+        far the largest thing in the file. With `tools` off it is left out:
+        the tally, the similar-cutters screen and the ticks do not read it,
+        and loading it for every row was most of the cost of a refresh. Use
+        `with_tools` to add it back for the few rows that need it."""
+        columns = 'o.*' if tools else ', '.join(
+            ['o.id', *(f'o.{name}' for name in _OBSERVATION_COLUMNS
+                       if name != 'tool_json')])
         with closing(self._connect()) as conn:
             rows = conn.execute(
-                'SELECT o.*, d.name AS document_name, d.date_created, '
+                f'SELECT {columns}, d.name AS document_name, d.date_created, '
                 'd.date_modified '
                 'FROM observations o JOIN documents d USING (file_id) '
                 'ORDER BY o.id').fetchall()
         return [dict(row) for row in rows]
+
+    def with_tools(self, rows: list[dict]) -> list[dict]:
+        """Copies of these observation rows with each one's `tool_json`
+        added (see `observation_rows`). The rows keep their order and
+        anything else they carry."""
+        ids = [row['id'] for row in rows]
+        found: dict[int, str] = {}
+        with closing(self._connect()) as conn:
+            # SQLite limits how many values one query may name.
+            for start in range(0, len(ids), 500):
+                part = ids[start:start + 500]
+                found.update(conn.execute(
+                    'SELECT id, tool_json FROM observations WHERE id IN ({})'.format(
+                        ', '.join('?' * len(part))), part))
+        return [dict(row, tool_json=found[row['id']]) for row in rows]
 
     def clear(self) -> None:
         """Remove everything; the file is as it was on first run."""

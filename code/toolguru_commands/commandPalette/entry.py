@@ -84,19 +84,36 @@ def stop() -> None:
     palette = ui.palettes.itemById(PALETTE_ID)
     if palette:
         palette.deleteMe()
+    _local_handlers.clear()
 
 
 def _on_command_created(args: adsk.core.CommandCreatedEventArgs) -> None:
-    app = adsk.core.Application.get()
-    ui = app.userInterface
+    show_palette(adsk.core.Application.get().userInterface)
 
-    # Delete-and-recreate avoids serving stale cached HTML on reload.
-    existing = ui.palettes.itemById(PALETTE_ID)
-    if existing:
-        existing.deleteMe()
+    # Suppress the empty command dialog — we only want the palette.
+    args.command.isAutoExecute = True
 
-    # A freshly opened palette should not show a message from an earlier one.
+
+def show_palette(ui: adsk.core.UserInterface) -> adsk.core.Palette:
+    """Show the palette, making it only if this load of the add-in has not
+    made one yet.
+
+    Closing the palette only hides it, so the next click on the button
+    shows the same one again. Making a new one each time cost Fusion a new
+    browser process and a batch of graphics-driver threads that it never
+    gives back, which slows a long session down. A rebuilt webapp is picked
+    up when the add-in is restarted: stop() deletes the palette."""
+    # A newly shown palette should not show a message from an earlier one.
     state.begin_action()
+
+    palette = ui.palettes.itemById(PALETTE_ID)
+    if palette is not None and _local_handlers:
+        palette.isVisible = True
+        _push_state()   # what it shows may be from before the data changed
+        return palette
+    if palette is not None:
+        # Left by a load that never stopped: nothing is listening to it.
+        palette.deleteMe()
 
     palette = ui.palettes.add(
         PALETTE_ID,
@@ -109,12 +126,9 @@ def _on_command_created(args: adsk.core.CommandCreatedEventArgs) -> None:
         PALETTE_HEIGHT,
         True,   # useNewWebBrowser — REQUIRED for the window.adsk bridge
     )
-
+    # Kept for as long as the palette lives, shown or hidden; stop() drops it.
     futil.add_handler(palette.incomingFromHTML, _on_html_event, local_handlers=_local_handlers)
-    futil.add_handler(palette.closed, _on_palette_closed, local_handlers=_local_handlers)
-
-    # Suppress the empty command dialog — we only want the palette.
-    args.command.isAutoExecute = True
+    return palette
 
 
 def _get_palette_url() -> str:
@@ -156,10 +170,6 @@ def _view() -> dict:
     view['theme'] = theme.palette_theme(preferences.activeUserInterfaceTheme)
     view['toolPictures'] = _pictures
     return view
-
-
-def _on_palette_closed(args: adsk.core.UserInterfaceGeneralEventArgs) -> None:
-    _local_handlers.clear()
 
 
 # --- Action handlers --------------------------------------------------------

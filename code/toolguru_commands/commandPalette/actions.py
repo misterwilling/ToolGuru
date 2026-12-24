@@ -42,15 +42,19 @@ def view(state: AppState, base_dir: Path | None = None) -> dict:
     """The full state sent to the palette after every action."""
     store = _store(base_dir)
     settings = user_settings.load(base_dir)
-    scanned = store.observation_rows()
+    # Without each row's full tool record: only an open cutter's detail
+    # reads those, and only for that cutter's rows.
+    scanned = store.observation_rows(tools=False)
     merged = store.merged_cutters()
     rows = similar.apply_merges(scanned, merged)
     if settings.count_by == 'assembly':
         tally = build_assembly_tally(rows, settings.stickout_tolerance_mm)
     else:
         tally = build_tally(rows)
-    library = holding.entries(
-        rows, store.library_picks(), settings.stickout_tolerance_mm)
+    picks = store.library_picks()
+    # The lines that will be written and the assembly of each. The tools
+    # themselves are only built when the library is written.
+    library = holding.chosen(rows, picks, settings.stickout_tolerance_mm)
     writable = holding.writable(rows)
     for line in tally:
         # False for a cutter with no Fusion scan: see holding.py.
@@ -58,18 +62,17 @@ def view(state: AppState, base_dir: Path | None = None) -> dict:
         written = library.get(line['cutter_key'])
         # Counting by assembly, only the assembly that will be written is ticked.
         line['in_library'] = written is not None and (
-            'assembly_key' not in line
-            or line['assembly_key'] == written['assembly_key'])
+            'assembly_key' not in line or line['assembly_key'] == written)
     detail = None
     if state.selected_cutter is not None:
         # A cutter that has since been merged is found under its group's line.
         shown = similar.shown_key(scanned, merged, state.selected_cutter)
         detail = build_cutter_detail(
-            rows, shown, settings.stickout_tolerance_mm)
+            store.with_tools([row for row in rows if row['cutter_key'] == shown]),
+            shown, settings.stickout_tolerance_mm)
         if detail is not None:
             detail['library'] = _detail_library(
-                rows, store.library_picks(), shown, library,
-                settings.stickout_tolerance_mm)
+                rows, picks, shown, library, settings.stickout_tolerance_mm)
     databases = saved.list_saved(base_dir) if state.databases_open else None
     similar_view = None
     if state.similar_open:
@@ -88,13 +91,13 @@ def view(state: AppState, base_dir: Path | None = None) -> dict:
 
 
 def _detail_library(rows: list[dict], picks: dict[str, str | None],
-                    cutter_key: str, library: dict[str, dict],
+                    cutter_key: str, library: dict[str, str],
                     tolerance_mm: float) -> dict:
     """The open cutter's place in the holding library: whether it is picked,
     the assembly chosen for it (None for "the usual one"), and the assembly
     it is, or would be, written in."""
     keys = sorted(holding.line_keys(rows, cutter_key) & picks.keys())
-    written = library.get(cutter_key) or holding.entry(
+    written = library.get(cutter_key) or holding.assembly_for(
         [row for row in rows if row['cutter_key'] == cutter_key], None,
         tolerance_mm)
     if written is None:
@@ -104,7 +107,7 @@ def _detail_library(rows: list[dict], picks: dict[str, str | None],
     return {
         'picked': bool(keys),
         'choice': next((picks[key] for key in keys if picks[key] is not None), None),
-        'assembly_key': written['assembly_key'],
+        'assembly_key': written,
         'writable': True,
     }
 
@@ -353,7 +356,8 @@ def pick_for_library(state: AppState, cutter_key: str, picked: bool,
         return
     state.begin_action()
     store = _store(base_dir)
-    rows = similar.apply_merges(store.observation_rows(), store.merged_cutters())
+    rows = similar.apply_merges(
+        store.observation_rows(tools=False), store.merged_cutters())
     keys = sorted(holding.line_keys(rows, cutter_key))
     if not keys:
         state.error = 'That cutter is not in the data.'
@@ -392,7 +396,8 @@ def pick_many_for_library(state: AppState, lines: object, picked: bool,
         state.error = 'The lines to tick were not understood.'
         return
     store = _store(base_dir)
-    rows = similar.apply_merges(store.observation_rows(), store.merged_cutters())
+    rows = similar.apply_merges(
+        store.observation_rows(tools=False), store.merged_cutters())
     tolerance = user_settings.load(base_dir).stickout_tolerance_mm
     already = store.library_picks()
     writable = holding.writable(rows)
