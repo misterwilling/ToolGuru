@@ -22,9 +22,7 @@ GENERAL = 'general'      # the id of the note about the whole job
 # gets in mm, `steps` how many are shown on each side, `cards` how many areas.
 _LEVELS = ({'cards': 24, 'size': 46, 'steps': 8, 'also': 4, 'names': 3},
            {'cards': 24, 'size': 40, 'steps': 8, 'also': 3, 'names': 1},
-           {'cards': 24, 'size': 37, 'steps': 8, 'also': 2, 'names': 2},
-           {'cards': 24, 'size': 33, 'steps': 8, 'also': 2, 'names': 2},
-           {'cards': 24, 'size': 31, 'steps': 8, 'also': 2, 'names': 2},
+           {'cards': 24, 'size': 37, 'steps': 8, 'also': 2, 'names': 0},
            {'cards': 24, 'size': 35, 'steps': 8, 'also': 2, 'names': 0},
            {'cards': 20, 'size': 29, 'steps': 6, 'also': 2, 'names': 0},
            {'cards': 14, 'size': 26, 'steps': 5, 'also': 1, 'names': 0},
@@ -74,6 +72,8 @@ td { padding: 1.5pt 6pt 1.5pt 4pt; border-bottom: .5pt solid #cfd3d9; vertical-a
 .row { display: flex; gap: 8pt; align-items: stretch; break-inside: avoid; margin-bottom: 7pt; }
 .lead { break-inside: avoid; }
 .card { flex: 1 1 auto; break-inside: avoid; border: .75pt solid var(--main); border-top-width: 2.5pt; padding: 3pt 4pt 4pt; }
+/* Text wraps to the width that the pictures give the card. */
+.card > .why, .card > .small { width: 0; min-width: 100%; }
 .title { display: flex; gap: 2pt 6pt; align-items: baseline; flex-wrap: wrap; margin-bottom: 3pt; }
 .title h3 { font-size: 11pt; } .title .sum { margin-left: auto; font-size: 8.5pt; }
 .sides { display: flex; gap: 4pt; flex-wrap: wrap; }
