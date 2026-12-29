@@ -186,7 +186,7 @@ def _shop_note(notes: dict[str, dict]) -> str:
 def _points(summary: dict, hidden: set[str]) -> str:
     """What the table of areas does not show by itself."""
     points = [(lead, text) for lead, text in headlines(summary, hidden)
-              if lead in ('Part', 'Setup', 'Sides')]
+              if lead in ('Part', 'Setup', 'Sides', 'Names')]
     cad = summary['cad']
     around = ', '.join(cad['other'][:4]) + (', and more' if len(cad['other']) > 4 else '')
     sizes = '; '.join(f'{d["label"].split(" (")[0]} {d["before"]} → {d["after"]}'
@@ -198,7 +198,7 @@ def _points(summary: dict, hidden: set[str]) -> str:
     points = [(lead, text + more if lead in ('Part', 'CAD') else text) for lead, text in points]
     if not summary['areas'] and not summary['setup'] and not summary['edits']:
         points.append(('Program', 'No change was found in the setups and operations.'))
-    elif not summary['areas'] and summary['edits']:
+    elif not summary['areas'] and summary['edits'] > len(summary['renamed']):
         points.append(('Program', 'Only small settings differ, none that changes how it cuts.'))
     return '<div class="points">' + ''.join(
         f'<b>{escape(lead)}</b><span>{escape(text.strip())}</span>' for lead, text in points) + '</div>' if points else ''

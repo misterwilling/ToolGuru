@@ -477,7 +477,7 @@ def comparison_of(*areas, **more):
         'after': {'id': 'x', 'label': 'Your version', 'saved_by': 'M', 'saved_on': '', 'unsaved': True},
         'summary': {
             'unit': 'in', 'facts': dict(operations=[1, 1], tools=[1, 1], setups=[1, 1], time=[60, 90]),
-            'setup': [], 'areas': list(areas), 'check': [], 'order': [], 'axes': '', 'tools': {'now': [], 'gone': []},
+            'setup': [], 'areas': list(areas), 'check': [], 'renamed': [], 'order': [], 'axes': '', 'tools': {'now': [], 'gone': []},
             'cad': dict(known=True, part=[], other=[], dimensions=[], features={}, reshaped=0),
             'edits': 1, 'edited': 1, **more},
     }

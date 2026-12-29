@@ -205,7 +205,9 @@ def _back_to_back(a: dict, b: dict) -> bool:
 def _together(a: dict, b: dict) -> str:
     """'sure', 'likely' or '' for two operations at one place."""
     if a['zone'] != b['zone'] and not (a['zone'][:1] == 'n' or b['zone'][:1] == 'n'):
-        return ''
+        # Moved to another setup, unless its own setup still holds a counterpart.
+        if a['side'] == b['side'] or a['home'] or b['home'] or a['axis'] != b['axis']:
+            return ''
     holes = (a['role'] == 'hole') + (b['role'] == 'hole')
     same_operation = a['side'] != b['side'] and a['partner'] == b['op']['id']
     if holes != 1 and same_operation and a['role'] == b['role'] and not (a['met'] or b['met']):
@@ -239,6 +241,8 @@ def sort(records: list[dict]) -> list[dict]:
     for r in records:
         r['met'] = any(o['side'] != r['side'] and o['role'] == r['role'] and o['axis'] == r['axis']
                        and coverage(r, o) >= _SAME for o in records)
+        r['home'] = any(o['side'] != r['side'] and o['zone'] == r['zone'] and o['axis'] == r['axis']
+                        and coverage(r, o) >= _SAME for o in records)
     for n, i in enumerate(local):
         for j in local[n + 1:]:
             how = _together(records[i], records[j])

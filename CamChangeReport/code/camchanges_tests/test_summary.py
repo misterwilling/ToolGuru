@@ -385,3 +385,29 @@ def test_a_hole_moved_a_little_is_the_same_hole_and_one_far_away_is_not(moved, f
     there = [HOLE[0] + moved, *HOLE[1:3], HOLE[3] + moved, *HOLE[4:]]
     result = summed([op(1, 'Drill', 'drill', 3, [HOLE])], [op(2, 'Drill again', 'drill', 3, [there])])
     assert sorted(a['status'] for a in result['areas']) == found
+
+
+def test_a_process_rebuilt_in_another_setup_replaces_the_old_one():
+    def two(first, second):
+        made = program(*first)
+        made['setups'].append({**made['setups'][0], 'id': 't', 'name': 'Setup2', 'operations': second})
+        return made
+    rough, flat = op(1, 'Rough', 'adaptive', 1), op(2, 'Flat', 'flat', 1)
+    before = two([rough, op(3, 'Drill', 'drill', 3, [HOLE])], [flat])
+    after = two([rough], [flat, op(7, 'Spot', 'drill', 4, [HOLE]), op(8, 'Hole', 'drill', 6, [HOLE])])
+    [area] = compare.compare(before, after)['summary']['areas']
+    assert (area['status'], area['also'][0]) == ('replaced', 'Moved from setup “Setup1” to “Setup2”')
+    # Drilled in both before: the one in the other setup is gone.
+    before['setups'][1]['operations'].append(op(9, 'Drill 2', 'drill', 3, [HOLE]))
+    found = compare.compare(before, after)['summary']['areas']
+    assert sorted(a['status'] for a in found) == ['gone', 'replaced']
+
+
+def test_operations_that_were_only_renamed_take_one_line():
+    old = [op(n, f'Pass {n}', 'contour2d', 2, [[n, 0, 1, n + 0.5, 1, 1]]) for n in range(1, 6)]
+    comparison = compare.compare(program(*old), program(*({**o, 'name': f'Op{o["id"]}'} for o in old)))
+    assert comparison['summary']['areas'] == []
+    line = '5 operations were only renamed: “Pass 1” → “Op1”, “Pass 2” → “Op2”, “Pass 3” → “Op3” and 2 more.'
+    assert ('Names', line) in summary.headlines(comparison['summary'])
+    page = report.build(comparison, {}, {})
+    assert line in page and 'Only small settings differ' not in page

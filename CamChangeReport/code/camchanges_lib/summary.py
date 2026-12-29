@@ -416,12 +416,14 @@ def _area(group: dict, side: _Side, edits: dict[str, dict]) -> dict | None:
     also = _also(lines, before, after, side, status, _alike(*steps))
     if group['kind'] == 'hole' and (shift := _shift(before, after, side)):
         also.insert(0, shift)
-    if group.get('moved'):
-        also.insert(0, 'Moved from setup “{}” to “{}”'.format(*group['moved']))
+    was, now = ({r['zone']: r['setup'] for r in records} for records in (before, after))
+    if len(was) == len(now) == 1 and was.keys() != now.keys():
+        also = [line for line in also if not line.startswith('setup ')]
+        also.insert(0, f'Moved from setup “{[*was.values()][0]}” to “{[*now.values()][0]}”')
     for records, when in ((before, 'before'), (after, 'now')):
         if records and _time(records) is None:
             also.append(f'time {when} not known, because a toolpath is out of date or missing')
-    if status == 'changed' and _alike(*steps) and not also:
+    if status == 'changed' and _alike(*steps) and all(line.startswith('name ') for line in also):
         return None   # only details that do not change how it cuts
     return {
         'id': f"area:{group['kind']}:{'' if before else 'new:'}{first}",
@@ -560,12 +562,20 @@ def build(before: dict, after: dict, comparison: dict, unit: str, angle: float |
         'setup': _setup_lines(comparison, before, after, setup_pairs),
         'areas': found,
         'check': _check(records, side, edits, before, after, found),
-        'order': _order(records, found), 'axes': _axes_note(records),
+        'renamed': _renamed(old, new, found), 'order': _order(records, found), 'axes': _axes_note(records),
         'tools': _tools(old, new, found),
         'cad': _cad(before, after, comparison),
         'edits': sum(len(e['changes']) + len(e['follows']) for e in edits.values()),
         'edited': len(edits),
     }
+
+
+def _renamed(old: list[dict], new: list[dict], found: list[dict]) -> list[list[str]]:
+    """Old and new names of operations that no area tells of."""
+    told = {p['id'] for a in found for s in a['now'] for p in s['paths']}
+    was = {r['op']['id']: r['op']['name'] for r in old}
+    return [[was[r['partner']], r['op']['name']] for r in new if r['op']['id'] not in told
+            and was.get(r['partner'], r['op']['name']) != r['op']['name']]
 
 
 def _order(records: list[dict], found: list[dict]) -> list[dict]:
@@ -590,8 +600,7 @@ def _moved_between_setups(groups: list[dict]) -> list[dict]:
         for new in out:
             if (new['after'] and not new['before'] and new['kind'] == gone['kind']
                     and {r['partner'] for r in new['after']} == ids):
-                new.update(before=gone['before'],
-                           moved=(gone['before'][0]['setup'], new['after'][0]['setup']))
+                new['before'] = gone['before']
                 gone['before'] = []
                 break
     return [g for g in out if g['before'] or g['after']]
@@ -936,6 +945,10 @@ def headlines(summary: dict, hidden: set[str] = frozenset()) -> list[tuple[str, 
     points += _setup_points(summary['setup'])
     if summary['axes']:
         points.append(('Sides', summary['axes']))
+    if names := summary['renamed']:
+        points.append(('Names', f'{len(names)} operation{" was" if len(names) == 1 else "s were"} only renamed: '
+                       + ', '.join(f'“{a}” → “{b}”' for a, b in names[:3])
+                       + (f' and {len(names) - 3} more' if len(names) > 3 else '') + '.'))
     points += _rough_points(shown)
     points += _finish_points(shown)
     points += _hole_points(shown, summary['unit'])
