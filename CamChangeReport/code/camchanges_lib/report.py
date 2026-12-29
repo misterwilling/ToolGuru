@@ -56,7 +56,7 @@ h2 { font-size: 11.5pt; margin: 9pt 0 4pt; break-after: avoid; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 thead { display: table-header-group; } tr { break-inside: avoid; }
 th { font-size: 7.5pt; text-align: left; color: #555c67; font-weight: normal; padding: 0 6pt 2pt 0; border-bottom: 1pt solid #15181d; }
-td { padding: 3pt 6pt 3pt 0; border-bottom: .5pt solid #cfd3d9; vertical-align: top; overflow-wrap: anywhere; }
+td { padding: 2.5pt 6pt 2.5pt 0; border-bottom: .5pt solid #cfd3d9; vertical-align: top; overflow-wrap: anywhere; }
 .number { display: inline-block; min-width: 13pt; height: 13pt; line-height: 13pt; border-radius: 7pt; background: #15181d; color: #fff; font-weight: bold; font-size: 8pt; text-align: center; }
 .times { display: flex; justify-content: space-between; font-size: 7.5pt; }
 .bar { display: block; height: 3.6pt; margin: 1.5pt 0; border: .75pt solid #15181d; min-width: 1.5pt; } .bar.now { background: #15181d; }
@@ -74,7 +74,7 @@ td { padding: 3pt 6pt 3pt 0; border-bottom: .5pt solid #cfd3d9; vertical-align: 
 .drawn { display: grid; grid-template-columns: var(--size) var(--size) minmax(0, 1fr); gap: 6pt; align-items: start; }
 .drawn .side { margin-bottom: 4pt; }
 .shot, .empty { aspect-ratio: 4 / 3; border: .75pt solid #8b919b; position: relative; overflow: hidden; }
-.shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shot img { width: 100%; height: 100%; object-fit: cover; display: block; filter: url(#ink); }
 .now .shot { border: 1.75pt solid #15181d; }
 .label { font-size: 7pt; font-weight: bold; text-transform: uppercase; color: #555c67; } .now .label { color: #15181d; }
 .shot .label { position: absolute; left: 0; top: 0; background: #fff; padding: 1pt 3pt; border: solid #8b919b; border-width: 0 .75pt .75pt 0; }
@@ -82,14 +82,24 @@ td { padding: 3pt 6pt 3pt 0; border-bottom: .5pt solid #cfd3d9; vertical-align: 
 .empty { border-style: dashed; color: #555c67; font-size: 8pt; display: flex; align-items: center; justify-content: center; text-align: center; padding: 6pt; }
 .none { color: #555c67; font-size: 8.5pt; }
 .step { margin-bottom: 2.5pt; padding-left: 9pt; position: relative; line-height: 1.2; }
-.step::before { position: absolute; left: 0; content: "\\2013"; } .step b { font-weight: normal; }
-.step.added::before { content: "+"; font-weight: bold; font-size: 11pt; top: -1.6pt; } .step.added b { font-weight: bold; }
+.step b { font-weight: normal; }
+.step.added::before { position: absolute; left: 0; content: "+"; font-weight: bold; font-size: 11pt; top: -1.6pt; } .step.added b { font-weight: bold; }
 .step span { display: block; font-size: 8pt; color: #3c424c; } .step span em { font-style: normal; font-weight: bold; color: #15181d; }
 .why { border-left: 3pt solid #15181d; padding: 1pt 0 1pt 6pt; margin-top: 3pt; font-size: 9.5pt; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cad { display: grid; grid-template-columns: 50mm 50mm; gap: 8pt; break-inside: avoid; margin: 6pt 0 0; }
 .tools { font-size: 8.3pt; } .tools td { padding: 2.2pt 4pt 2.2pt 0; line-height: 1.2; } .tools .gap { border: 0; }
 .end { font-size: 7.5pt; color: #3c424c; border-top: .75pt solid #8b919b; margin-top: 8pt; padding-top: 3pt; break-inside: avoid; }
 """
+
+
+# Fusion's light blue is as bright as the grey part in a black and white print, so the
+# more a colour leans to blue, the darker it is made. Greys stay as they are. Its
+# lines are one pixel, so on white paper they are also made a little wider.
+_WIDER = 0.3             # on each side, in CSS pixels
+_INK = ('<svg width="0" height="0" style="position:absolute"><filter id="ink" color-interpolation-filters="sRGB">'
+        '<feColorMatrix values="1.5 0 -.5 0 0  .5 1 -.5 0 0  .5 0 .5 0 0  0 0 0 1 0" result="dark"/>'
+        '<feFlood flood-color="#fff"/><feComposite in="dark" operator="over"/>'
+        f'<feMorphology operator="erode" radius="{_WIDER}"/></filter></svg>')
 
 
 def build(comparison: dict, notes: dict[str, dict], pictures: list[dict], level: int = 0) -> str:
@@ -109,7 +119,7 @@ def build(comparison: dict, notes: dict[str, dict], pictures: list[dict], level:
     ]
     title = escape(f"Program changes: {comparison['job']}")
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{title}</title>'
-            f'<style>{_STYLE}</style></head><body>{"".join(parts)}</body></html>')
+            f'<style>{_STYLE}</style></head><body>{_INK}{"".join(parts)}</body></html>')
 
 
 # --- Page 1 -----------------------------------------------------------------------
@@ -164,10 +174,10 @@ def _points(summary: dict, hidden: set[str]) -> str:
     points = [(lead, text) for lead, text in headlines(summary, hidden)
               if lead in ('Part', 'Setup', 'Finishing', 'Holes')]
     cad = summary['cad']
-    around = f'{", ".join(cad["other"][:4])}' if cad['other'] else ''
+    around = ', '.join(cad['other'][:4]) + (', and more' if len(cad['other']) > 4 else '')
     sizes = '; '.join(f'{d["label"].split(" (")[0]} {d["before"]} → {d["after"]}'
                       for d in cad['dimensions'][:4])
-    more = ((f' Changed around it: {around}.' if around else '')
+    more = ((f' Changed: {around}.' if around else '')
             + (f' Dimensions: {sizes}{", and more" if len(cad["dimensions"]) > 4 else ""}.' if sizes else ''))
     if more and not any(lead == 'Part' for lead, _ in points):
         points.insert(0, ('CAD', ''))
@@ -256,7 +266,7 @@ def _cards(areas: list[dict], shots: dict[str, dict], summary: dict, caps: dict)
             if dropped else '')
     unit = summary['unit']
     intro = ('The steps under Now replace the steps under Before, unless an area is marked otherwise. '
-             '<b>+</b> is a new step or cutter; <b>bold figures</b> changed in a step that stayed. '
+             '<b>+</b> is a new step or cutter; without it the step stayed, and its <b>bold figures</b> changed. '
              f'Lengths in {"inches" if unit == "in" else "mm"}, feeds in {unit}/min. Deep: maximum stepdown. '
              'Wide: optimal load. Stock: left on. Sides follow the axes of the model.'
              + (' In the pictures, <b>blue</b> lines cut, green lead in and out, pink ramp down.' if drawn & shots.keys() else ''))

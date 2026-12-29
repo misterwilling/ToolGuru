@@ -12,8 +12,9 @@ CAD = 'cad'             # the id of the pair without toolpaths
 MOST = 10               # areas with a picture; more would not fit in the report
 # Where the way in cuts too, or keeps clear of an edge. Elsewhere it hides the passes.
 _LEADS_TELL = ('outside', 'wall', 'edge')
-_MARGIN = 1.15          # around what is cut
-_CONTEXT = 0.3          # a small feature is shown with this much of the part
+_MARGIN = 1.4           # around what is cut, because the tool runs outside of it
+_SHAPE = 3 / 4          # of a picture, height to width; Fusion fits the height
+_CONTEXT = 0.35         # a small feature is shown with this much of the part
 # From the front, right and above: the usual "iso" corner view.
 _CORNER = (1 / math.sqrt(3), -1 / math.sqrt(3), 1 / math.sqrt(3))
 _TILT = (0.3, 0.4)      # right and up off the tool axis, so that depth shows
@@ -73,9 +74,6 @@ def _union(boxes: list[list[float]]) -> list[float]:
 
 
 def _camera(box: list[float], axis: list[float] | None, part: list[float] | None = None) -> dict:
-    size = max(math.dist(box[:3], box[3:]) * _MARGIN, 0.1)
-    if part:
-        size = max(size, math.dist(part[:3], part[3:]) * _CONTEXT)
     target = [(box[k] + box[k + 3]) / 2 for k in range(3)]
     if axis is None:
         way, up = _CORNER, (0.0, 0.0, 1.0)
@@ -86,6 +84,14 @@ def _camera(box: list[float], axis: list[float] | None, part: list[float] | None
         way = tuple(axis[k] + _TILT[0] * right[k] + _TILT[1] * up[k] for k in range(3))
         length = math.hypot(*way)
         way = tuple(v / length for v in way)
+    right = _cross(up, way)
+    right = tuple(v / math.hypot(*right) for v in right)
+    # How wide and high the box is in the picture.
+    wide, high = (sum(abs(side[k]) * (box[k + 3] - box[k]) for k in range(3))
+                  for side in (right, _cross(way, right)))
+    size = max(high, wide * _SHAPE, 0.1) * _MARGIN
+    if part:
+        size = max(size, math.dist(part[:3], part[3:]) * _CONTEXT)
     return {'target': target, 'eye': [target[k] + way[k] * size * 3 for k in range(3)],
             'up': list(up), 'extent': size}
 

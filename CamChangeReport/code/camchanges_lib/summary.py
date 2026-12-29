@@ -336,7 +336,7 @@ def _also(lines: list[dict], before: list[dict], after: list[dict], side: _Side,
         if 'different ones or in a different place' in line['after']:
             text = f"{_plain(line['label'])}: other geometry picked"
         else:
-            text = f"{_plain(line['label'])} {line['before']} → {line['after']}"
+            text = f"{_plain(line['label'])} {_minus(line['before'])} → {_minus(line['after'])}"
         groups.setdefault(text, []).append(line['op'])
     several = len(after) > 1
     for text, names in groups.items():
@@ -478,16 +478,17 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict],
     for sides, names in turned.items():
         found.append(f'Now cut from another side ({sides}), whatever the name says: '
                      f'{_quoted(names)}.')
-    deeper: dict[str, list[str]] = {}
+    edited: dict[str, list[str]] = {}
     for r in new:
+        told = []
         for line in (edits.get(r['op']['id']) or {'changes': []})['changes']:
             if line['key'] == 'compensationType':
-                found.append(f"“{r['op']['name']}”: cutter compensation changed from "
-                             f"{line['before']} to {line['after']}.")
+                told.append(f"cutter compensation {line['before']} → {line['after']}")
             elif line['key'].startswith('bottomHeight'):
-                deeper.setdefault(f"{_plain(line['label'])} {line['before']} → {line['after']}",
-                                  []).append(r['op']['name'])
-    found += [f'{_quoted(names)}: {text}.' for text, names in deeper.items()]
+                told.append(f"{_plain(line['label'])} {_minus(line['before'])} → {_minus(line['after'])}")
+        if told:
+            edited.setdefault('; '.join(told), []).append(r['op']['name'])
+    found += [f'{_quoted(names)}: {text}.' for text, names in edited.items()]
     below: dict[str, list[str]] = {}
     for r in new:
         op, was = r['op'], old.get(r['partner'] or '')
@@ -625,6 +626,10 @@ def _listed(items: list[str], most: int = 4) -> str:
 
 def _lower(title: str) -> str:
     return title[:1].lower() + title[1:]
+
+
+def _minus(text: str) -> str:
+    return re.sub(r'(?<![\w.])-(?=[\d.])', '−', text)
 
 
 def _plain(label: str) -> str:

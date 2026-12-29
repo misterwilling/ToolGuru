@@ -135,7 +135,7 @@ def test_what_could_scrap_a_part_is_always_told():
                                                 'n': shown, 'e': f"'{value}'", 'w': True}
     comparison = compare.compare(program(old), program(new, op(2, '4mm drill', 'drill', 3, [HOLE])))
     page = report.build(comparison, {}, [], report.LEVELS - 1)
-    assert '“Boss”: cutter compensation changed from Wear to In computer.' in page
+    assert '“Boss”: cutter compensation Wear → In computer.' in page
     assert '“Boss” −0.002 radial' in page
     assert '“4mm drill” uses a 5.08 mm drill.' in page
 
@@ -211,8 +211,8 @@ def test_switched_on_is_not_new_and_switched_off_is_not_gone():
 def test_a_deeper_cut_is_told_beside_a_new_tool():
     old, new = (op(1, 'Slot wall', 'contour2d', t, [SLOT], bottomHeight_offset=d) for t, d in ((1, 0), (2, -0.1)))
     [area] = (result := summed([old], [new]))['areas']
-    assert area['status'] == 'replaced' and area['also'] == ['bottomHeight_offset 0 in → -0.1 in']
-    assert result['check'] == ['“Slot wall”: bottomHeight_offset 0 in → -0.1 in.']
+    assert area['status'] == 'replaced' and area['also'] == ['bottomHeight_offset 0 in → −0.1 in']
+    assert result['check'] == ['“Slot wall”: bottomHeight_offset 0 in → −0.1 in.']
 
 
 def test_an_edited_pattern_is_told():

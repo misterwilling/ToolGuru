@@ -116,11 +116,14 @@ def _show_only_the_part(app: adsk.core.Application, copy: adsk.core.Document,
         if _is_own(component, copy):
             component.isSketchFolderLightBulbOn = False
     models = [m for s in items(cam.setups) for m in items(quiet(lambda: s.models))]
-    bodies = [m for m in models if short_type(m) == 'BRepBody']
-    if not models:
-        return   # everything is the part
+    bodies = [b for m in models for b in (
+        items(m.component.bRepBodies) if short_type(m) == 'Occurrence'
+        else [m] if short_type(m) == 'BRepBody' else [])]
     root = design.rootComponent
-    shown = {_top_occurrence(m) for m in models}
+    shown = {name for m in models for name in _path(m)}
+    if not (any(o.name in shown for o in items(root.occurrences))
+            or any(b.parentComponent.id == root.id for b in bodies)):
+        return   # everything is the part
     for occurrence in items(root.occurrences):
         if occurrence.name not in shown:
             occurrence.isLightBulbOn = False
@@ -133,7 +136,9 @@ def _show_only_the_part(app: adsk.core.Application, copy: adsk.core.Document,
         for body in items(component.bRepBodies):
             if body.name not in parts:
                 body.isLightBulbOn = False
-            elif light:
+                continue
+            body.isSelectable = False   # or the face under the mouse is highlighted in the picture
+            if light:
                 body.appearance = light   # on the usual dark grey the paths do not show
 
 
@@ -141,10 +146,11 @@ def _is_own(component: adsk.fusion.Component, copy: adsk.core.Document) -> bool:
     return component.parentDesign.parentDocument == copy
 
 
-def _top_occurrence(model: object) -> str:
-    """The name of the occurrence in the root that holds it, '' for the root itself."""
+def _path(model: object) -> list[str]:
+    """The occurrences that hold it, by name. In a setup the path starts with
+    Fusion's own 'CAM Component:1' and the design, not with the one in the root."""
     held = model if short_type(model) == 'Occurrence' else quiet(lambda: model.assemblyContext)
-    return held.fullPathName.split('+')[0] if held else ''
+    return held.fullPathName.split('+') if held else []
 
 
 def _aim(viewport: adsk.core.Viewport, view: dict) -> None:

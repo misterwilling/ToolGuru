@@ -314,6 +314,22 @@ def test_a_toolpath_out_of_date_gives_words_instead_of_an_old_picture():
     assert 'Before: no picture, its toolpath is out of date or missing' in page
 
 
+def test_a_part_inside_an_occurrence_stays_visible():
+    # As in Fusion: the path in a setup starts with names the root does not have.
+    part = f.body('Part', (0, 0, 0, 1, 1, 1))
+    holder, vise = (types.SimpleNamespace(name=n, isLightBulbOn=True) for n in ('Part:1', 'Vise:1'))
+    inside = types.SimpleNamespace(id='own', bRepBodies=f.Collection([part]))
+    model = types.SimpleNamespace(objectType='adsk::fusion::Occurrence', component=inside,
+                                  fullPathName='CAM Component:1+Job v2:1+Part:1')
+    doc = f.Document(f.DataFile(1, []), [f.setup(1, 'S', [adaptive(10, 'A')], models=[model])],
+                     occurrences=[holder, vise])
+    inside.parentDesign, part.parentComponent = doc.root.parentDesign, inside
+    pictures._show_only_the_part(types.SimpleNamespace(materialLibraries=None), doc,
+                                 doc.products.itemByProductType('CAMProductType'))
+    assert (holder.isLightBulbOn, vise.isLightBulbOn, part.isLightBulbOn) == (True, False, True)
+    assert part.isSelectable is False
+
+
 def test_drilled_holes_get_no_picture():
     paths = {'before': [_path('1', [1, 1, 0, 2, 2, 1])], 'after': []}
     assert _plan(an_area(kind='hole', paths=paths)) == []
