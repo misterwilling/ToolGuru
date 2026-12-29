@@ -186,6 +186,13 @@ def _sizes(record: dict) -> set[tuple]:
     return {tuple(round(b[k + 3] - b[k], 2) for k in range(3)) for b in record['place']}
 
 
+def _near(a: dict, b: dict) -> bool:
+    """Moved a little is the same hole; one across the part is another that was added."""
+    x, y = union(a['place']), union(b['place'])
+    wide = max(q[k + 3] - q[k] for q in a['place'] for k in range(3) if k != 'XYZ'.find(a['axis'][-1:]))
+    return all(abs((x[k] + x[k + 3]) - (y[k] + y[k + 3])) / 2 <= 2 * wide for k in range(3))
+
+
 def _back_to_back(a: dict, b: dict) -> bool:
     """Cut from opposite sides, at depths that do not meet."""
     if a['axis'][:1] == b['axis'][:1] or a['axis'][1:] not in ('X', 'Y', 'Z') or a['axis'][1:] != b['axis'][1:]:
@@ -205,7 +212,7 @@ def _together(a: dict, b: dict) -> str:
         return 'sure'
     found = 0.0 if (a['met'] or b['met']) and _back_to_back(a, b) else coverage(a, b)
     if (holes == 2 and a['side'] != b['side'] and not (a['met'] or b['met'])
-            and a['axis'] == b['axis'] and _sizes(a) == _sizes(b)):
+            and a['axis'] == b['axis'] and _sizes(a) == _sizes(b) and _near(a, b)):
         return 'likely'
     if holes == 1:
         if 'rough' in (a['role'], b['role']) or 'surface' in (a['role'], b['role']):

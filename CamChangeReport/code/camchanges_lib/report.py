@@ -26,9 +26,11 @@ _LEVELS = ({'cards': 24, 'size': 46, 'steps': 8, 'also': 4, 'names': 3},
            {'cards': 24, 'size': 35, 'steps': 8, 'also': 2, 'names': 0},
            {'cards': 20, 'size': 29, 'steps': 6, 'also': 2, 'names': 0},
            {'cards': 14, 'size': 26, 'steps': 5, 'also': 1, 'names': 0},
-           {'cards': 9, 'size': 24, 'steps': 4, 'also': 1, 'names': 0})
+           {'cards': 9, 'size': 24, 'steps': 4, 'also': 1, 'names': 0},
+           {'cards': 5, 'size': 24, 'steps': 4, 'also': 1, 'names': 0})
 LEVELS = len(_LEVELS)
 _MOST_ROWS = 34          # in the table on page 1
+_FEW = 16                # areas that leave room for the check box below them on page 1
 _ACROSS = 190.0          # mm between the margins
 _SMALLEST = 34.0         # mm, a picture that still reads; more of them take two rows
 _TAGS = {'new': 'New', 'changed': 'Edited', 'gone': 'Gone'}   # replaced is the usual
@@ -97,11 +99,12 @@ td { padding: 1.5pt 6pt 1.5pt 4pt; border-bottom: .5pt solid #cfd3d9; vertical-a
 .why { border-left: 3pt solid var(--main); background: var(--soft); padding: 2pt 4pt 2pt 6pt; margin-top: 4pt; font-size: 9.5pt; white-space: pre-wrap; overflow-wrap: anywhere; }
 .maps { display: flex; gap: 8pt; align-items: center; break-inside: avoid; margin-bottom: 7pt; }
 .map { position: relative; width: 78mm; aspect-ratio: 4 / 3; border: .75pt solid #8b919b; flex: none; overflow: hidden; }
+.maps.many { flex-wrap: wrap; } .maps.many .map { width: 57mm; }
 .map img { width: 100%; height: 100%; display: block; } .map p { position: absolute; left: 0; top: 0; background: var(--main); color: #fff; font-size: 8pt; font-weight: bold; padding: 1pt 5pt; } .map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cad { display: flex; gap: 8pt; --size: 60mm; break-inside: avoid; margin: 6pt 0 0; }
 .cutter { white-space: nowrap; } .run { margin-top: 2pt; font-size: 8.5pt; line-height: 1.7; break-inside: avoid; } .run .number, .watch .number { min-width: 11pt; height: 11pt; line-height: 11pt; font-size: 7pt; }
 .tools td { padding: 2.2pt 6pt 2.5pt 4pt; } .tools tr:nth-child(even) td { background: #f3f6f9; }
-.tools .number { min-width: 11pt; height: 11pt; line-height: 11pt; font-size: 7pt; } .tools span.use { white-space: nowrap; margin-right: 5pt; }
+.tools .number { min-width: 11pt; height: 11pt; line-height: 11pt; font-size: 7pt; } .tools span.use { display: inline-block; max-width: 100%; margin-right: 5pt; }
 .last { break-inside: avoid; }
 .end { font-size: 7.5pt; color: #3c424c; border-top: .75pt solid #8b919b; margin-top: 8pt; padding-top: 3pt; break-inside: avoid; }
 """
@@ -122,8 +125,10 @@ def build(comparison: dict, notes: dict[str, dict], pictures: dict[str, dict], l
         (a for a in summary['areas'] if a['id'] not in hidden), 1)]
     parts = [
         _head(comparison), _strip(summary), _warnings(comparison), _shop_note(notes),
-        _points(summary, hidden), _cad_pictures(pictures), _table(areas),
-        _check(summary, areas), _cards(areas, pictures, summary, caps), _order(summary, areas), _tools(summary, areas),
+        _points(summary, hidden), _cad_pictures(pictures),
+        # A note or a long table can fill page 1, and then what to check goes above the table.
+        *((_check(summary, areas), _table(areas)) if len(areas) > _FEW or _text(notes, GENERAL) else (_table(areas), _check(summary, areas))),
+        _cards(areas, pictures, summary, caps), _order(summary, areas), _tools(summary, areas),
         _end(summary, areas, bool(pictures)),
     ]
     title = escape(f"Program changes: {comparison['job']}")
@@ -150,7 +155,7 @@ def minutes(seconds: float | None) -> str:
         return 'not known'
     whole = int(round(seconds))
     if whole >= 3600:
-        return f'{whole // 3600} h {whole % 3600 // 60:02d} min'
+        return f'{whole // 3600}h{whole % 3600 // 60:02d}m'
     return f'{whole // 60}:{whole % 60:02d}'
 
 
@@ -433,7 +438,7 @@ def _side(area: dict, side: str, pictures: dict[str, dict], draw: dict[str, str]
         out += (f'<div class="step">{picture}<b>{mark}{times}{method}, {escape(step["tool"])}</b>'
                 f'<span>{_figures(step, kept[n] if now else [])}</span>{where}</div>')
     left = len(steps) - caps['steps']
-    more = f'<span class="small">and {left} more step{"" if left == 1 else "s"}</span>' if left > 0 else ''
+    more = f' <span class="small">and {left} more step{"" if left == 1 else "s"}</span>' if left > 0 else ''
     return (f'<div class="side{" now" if now else ""}"><div class="label">{label}{more}</div>'
             f'<div class="steps">{out}</div></div>')
 
@@ -483,6 +488,7 @@ def _image(svg: str, number: int) -> str:
 def _maps(areas: list[dict], pictures: dict[str, dict]) -> str:
     """Where the holes are, with the numbers of their areas."""
     numbers, out = {a['id']: a['number'] for a in areas}, ''
+    many = sum(id_.startswith(f'{views.MAP}|') for id_ in pictures) > 2
     beside, stock = [], False
     for id_, shot in pictures.items():
         marks = [m for m in shot['marks'] if m['area'] in numbers]
@@ -497,7 +503,7 @@ def _maps(areas: list[dict], pictures: dict[str, dict]) -> str:
     if beside:
         text = (f'<b>{" and ".join(str(n) for n in dict.fromkeys(beside))}</b>: in the material around the finished part'
                 f'{" (dashed)" if stock else ", which is not drawn"}.<br>{text}')
-    return (f'<div class="maps">{out}<p class="small">{"<b>Where the holes are</b>, by the numbers of the areas below.<br>" if out else ""}'
+    return (f'<div class="maps{" many" if many else ""}">{out}<p class="small">{"<b>Where the holes are</b>, by the numbers of the areas below.<br>" if out else ""}'
             f'{text}</p></div>')
 
 
@@ -506,18 +512,26 @@ def _outline(lines: list[list[float]]) -> str:
                    'stroke-width="1.2" stroke-dasharray="6 4"/>' for a, b, c, d in lines)
 
 
+_CROWDED = 16            # holes in one picture
+
+
 def _marks(marks: list[dict], numbers: dict[str, int]) -> str:
     """A ring on each hole, and its number beside it where no other number is."""
-    out, taken = '', []
+    out, taken, named = '', [], set()
     for mark in marks:
         x, y = mark['x'] * 400, mark['y'] * 300
+        ring = (f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{max(mark["r"] * 300 + 1.5, 6):.1f}" fill="none" '
+                'stroke="#c0261c" stroke-width="2.5"/>')
+        if len(marks) > _CROWDED and mark['area'] in named:
+            out = ring + out   # one number for each area is enough then
+            continue
+        named.add(mark['area'])
         for dx, dy in ((26, -20), (-26, -20), (26, 20), (-26, 20), (0, -34), (0, 34), (44, 0), (-44, 0)):
             at = min(max(x + dx, 12), 388), min(max(y + dy, 12), 288)
             if all(abs(at[0] - a) > 24 or abs(at[1] - b) > 22 for a, b in taken):
                 break
         taken += [at, (x, y)]
-        out += (f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{max(mark["r"] * 300 + 1.5, 6):.1f}" fill="none" stroke="#c0261c" stroke-width="2.5"/>'
-                f'<path d="M{x:.1f} {y:.1f}L{at[0]:.1f} {at[1]:.1f}" stroke="#c0261c" stroke-width="1.5"/>'
+        out += (f'{ring}<path d="M{x:.1f} {y:.1f}L{at[0]:.1f} {at[1]:.1f}" stroke="#c0261c" stroke-width="1.5"/>'
                 f'<circle cx="{at[0]:.1f}" cy="{at[1]:.1f}" r="11" fill="#2c7540" stroke="#fff" stroke-width="1.5"/>'
                 f'<text x="{at[0]:.1f}" y="{at[1] + 4.5:.1f}" font-family="Arial" font-size="13" font-weight="bold" '
                 f'text-anchor="middle" fill="#fff">{numbers[mark["area"]]}</text>')

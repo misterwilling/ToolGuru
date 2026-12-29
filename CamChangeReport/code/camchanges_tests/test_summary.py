@@ -171,7 +171,7 @@ def test_a_long_program_is_cut_short_openly_and_never_a_reason():
     assert len(comparison['summary']['areas']) == 40
     least = comparison['summary']['areas'][0]
     page = report.build(comparison, {least['id']: {'text': 'broke'}}, {}, report.LEVELS - 1)
-    assert page.count('class="card"') == 9   # the cap of the shortest report
+    assert page.count('class="card"') == 5   # the cap of the shortest report
     assert '<b>Why:</b> broke' in page and 'Only in the table on page 1:' in page
 
 
@@ -360,3 +360,28 @@ def test_an_old_note_names_the_work_it_seems_to_be_about():
     assert result['check'] == [{'areas': [result['areas'][0]['id']], 'text': (
         'The note of “Setup1” was not changed: “Profile is finished on the EDM” '
         'But this changed: outer profile. Ask the shop which is right.')}]
+
+
+def test_tapers_that_a_shop_mixes_are_no_warning(monkeypatch):
+    for n in range(70, 76):
+        monkeypatch.setitem(TOOLS, str(n), cutter(n, 'flat end mill', 0.5, holder={
+            'description': 'HSK63' if n % 2 else 'CAT40'}))
+    assert told(summed([], [op(n, f'Pass {n}', 'contour2d', n, [SLOT]) for n in range(70, 76)])) == []
+
+
+def test_what_to_check_stays_on_page_1_when_the_table_or_a_note_fills_it():
+    old, new = height(0, -0.03, 0), height(0, -0.05, 0.1)
+    comparison = compare.compare(program(old), program(new))
+
+    def first(notes):
+        page = report.build(comparison, notes, {})
+        return min(('table', page.index('At a glance')), ('check', page.index('Check before')), key=lambda p: p[1])[0]
+    assert first({}) == 'table'
+    assert first({report.GENERAL: {'text': 'Use the new holders'}}) == 'check'
+
+
+@pytest.mark.parametrize('moved, found', [(0.5, ['changed']), (6, ['gone', 'new'])])
+def test_a_hole_moved_a_little_is_the_same_hole_and_one_far_away_is_not(moved, found):
+    there = [HOLE[0] + moved, *HOLE[1:3], HOLE[3] + moved, *HOLE[4:]]
+    result = summed([op(1, 'Drill', 'drill', 3, [HOLE])], [op(2, 'Drill again', 'drill', 3, [there])])
+    assert sorted(a['status'] for a in result['areas']) == found

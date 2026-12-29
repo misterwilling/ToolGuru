@@ -727,8 +727,9 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict], before: dic
             unlike.append((r, f'cuts from work {work}'))
     holders = {number(r['tool']): t for r in new if (t := _taper(r['tool']))}
     counts = Counter(holders.values())
-    if len(counts) > 1 and counts.most_common(1)[0][1] > 1:
-        usual = counts.most_common(1)[0][0]
+    usual, how_many = counts.most_common(1)[0] if counts else ('', 0)
+    # One or two among many look like a slip; more are how the shop works.
+    if 0 < len(holders) - how_many <= min(2, how_many - 1):
         odd = [f'{n} is in a {t} holder' for n, t in holders.items() if t != usual]
         add(f'{", ".join(odd)}; the others that give a taper are {usual}.', [])
     was_off = {o['id']: o.get('suppressed') for s in before['setups'] for o in s['operations']}
@@ -754,18 +755,20 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict], before: dic
 
 def _note_lines(before: dict, after: dict, found: list[dict]) -> list[tuple[str, list[str]]]:
     """A note that was left as it was, with the areas it seems to be about."""
-    lines = []
+    lines: list[tuple[str, list[str]]] = []
     earlier = {s['id']: s.get('notes') for s in before['setups']}
+    kept: dict[str, list[str]] = {}
     for s in after['setups']:
         note = ' '.join((s.get('notes') or '').split())
         if note and s.get('notes') == earlier.get(s['id']) and found:
-            told = set(re.findall(r'[a-z]{5,}', note.lower()))
-            about = [a['title'] for a in found if a['status'] != 'changed'
-                     and told & set(re.findall(r'[a-z]{5,}', a['title'].lower()))]
-            ask = (f'But this changed: {_listed([_lower(t) for t in about])}. Ask the shop which is right.' if about
-                   else 'Ask the shop where it differs from this report.')
-            lines.append((f'The note of {_quoted([s["name"]])} was not changed: “{note[:_NOTE]}'
-                          f'{"…" if len(note) > _NOTE else ""}” {ask}', about))
+            kept.setdefault(note, []).append(s['name'])
+    for note, setups in kept.items():
+        told = set(areas.words(note))
+        about = [a['title'] for a in found if a['status'] != 'changed' and told & set(areas.words(a['title']))]
+        ask = (f'But this changed: {_listed([_lower(t) for t in about])}. Ask the shop which is right.' if about
+               else 'Ask the shop where it differs from this report.')
+        lines.append((f'The note of {_quoted(setups)} was not changed: “{note[:_NOTE]}'
+                      f'{"…" if len(note) > _NOTE else ""}” {ask}', about))
     return lines
 
 

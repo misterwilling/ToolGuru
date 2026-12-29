@@ -367,6 +367,13 @@ def test_a_part_that_cannot_be_cut_is_shown_whole():
     assert opened.show(None) is True
 
 
+def test_many_holes_get_one_number_for_each_area():
+    marks = [{'area': a, 'x': .1 + n / 30, 'y': y, 'r': .02} for a, y in (('a', .2), ('b', .8)) for n in range(20)]
+    svg = report._marks(marks, {'a': 7, 'b': 8})
+    assert (svg.count('#c0261c" stroke-width="2.5"'), svg.count('>7</text>'), svg.count('>8</text>')) == (40, 1, 1)
+    assert report._marks(marks[:5], {'a': 7}).count('>7</text>') == 5
+
+
 def test_small_edge_cuts_get_a_ring():
     area = an_area(kind='edge', group='edge', before=[], now=[
         _step('1', [0, 0, 0, 10, 10, 1]), _step('2', [4, 4, 0, 5, 5, 1])])
