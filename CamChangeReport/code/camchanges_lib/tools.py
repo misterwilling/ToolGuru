@@ -139,6 +139,12 @@ def differences(before: dict, after: dict) -> list[dict]:
         lines.append({'key': key, 'label': (b or a)[1],
                       'before': text_a, 'after': text_b})
     old_sets, new_sets = _presets(before), _presets(after)
+    if any(old[key][0] != new[key][0] for key in ('type', 'description', 'product-id')):
+        # Another tool: its presets came with it, nobody edited them one by one.
+        if old_sets != new_sets:
+            lines.append({'key': 'presets', 'label': 'Cutting presets',
+                          'before': 'as before', 'after': 'cutting presets differ'})
+        return lines
     for name in sorted(set(old_sets) | set(new_sets)):
         if old_sets.get(name) == new_sets.get(name):
             continue

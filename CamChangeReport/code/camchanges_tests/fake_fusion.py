@@ -6,6 +6,7 @@ fails the test instead of quietly returning another Mock.
 
 from __future__ import annotations
 
+import datetime
 import sys
 import types
 
@@ -73,7 +74,9 @@ def parameter(name, title, expression, value=None, kind=None, *, shown=True, edi
     if isinstance(value, bool):
         held = Thing('adsk::cam::BooleanParameterValue', value=value)
     elif isinstance(value, str):
-        held = Thing('adsk::cam::ChoiceParameterValue', value=value)
+        # As Fusion gives them: the names, and the values written as expressions.
+        held = Thing('adsk::cam::ChoiceParameterValue', value=value,
+                     getChoices=lambda: (True, [f'{value} in words'], [f"'{value}'"]))
     elif isinstance(value, list):
         held = Thing('adsk::cam::CadObjectParameterValue', value=value)
     else:
@@ -99,14 +102,14 @@ def operation(id_, name, parameters, tool=None, *, strategy='adaptive', suppress
         machining=types.SimpleNamespace(totalFeedTime=time, feedDistance=feed, rapidDistance=80.0))
 
 
-def setup(id_, name, children, parameters=(), origin=(0, 0, 0)):
+def setup(id_, name, children, parameters=(), origin=(0, 0, 0), models=()):
     matrix = [1, 0, 0, origin[0], 0, 1, 0, origin[1], 0, 0, 1, origin[2], 0, 0, 0, 1]
     return Thing(
         'adsk::cam::Setup', operationId=id_, name=name, isSuppressed=False, isOptional=False,
         isProtected=False, notes='', parameters=Collection(parameters),
         machine=types.SimpleNamespace(vendor='Example', model='Mill 5'),
         workCoordinateSystem=types.SimpleNamespace(asArray=lambda: matrix),
-        children=Collection(children))
+        children=Collection(children), models=Collection(models))
 
 
 def body(name, bounds, volume=10.0, area=30.0, faces=6):
@@ -127,10 +130,15 @@ def dimension(name, expression, value, owner, component='Job v3', role='Depth'):
                  component=types.SimpleNamespace(name=component))
 
 
+# The second version is saved at 2:05:07 on Jan 31, 2026, the others days apart.
+_SECOND_SAVE = datetime.datetime(2026, 1, 31, 2, 5, 7).timestamp()
+
+
 class DataFile:
     def __init__(self, number, history, saver='Programmer'):
         self.id, self.name, self.versionNumber = 'urn:job', 'Bracket', number
-        self.dateCreated = self.dateModified = 1_700_000_000 + number * 86400
+        self.dateCreated = _SECOND_SAVE + (number - 2) * 86400
+        self.dateModified = self.dateCreated + 90 * 86400   # moves without a save
         self.lastUpdatedBy = types.SimpleNamespace(displayName=saver)
         self.description = ''
         self._history = history
@@ -146,20 +154,25 @@ class DataFile:
 
 
 class Document:
-    def __init__(self, data_file, setups, bodies=(), features=(), dimensions=(), links=()):
+    def __init__(self, data_file, setups, bodies=(), features=(), dimensions=(), links=(),
+                 linked=()):
         self.dataFile, self.isModified, self.isActive = data_file, False, False
         self.isValid, self.canAdvanceToLatest = True, False
         self.closed_with = None
         cam = Thing('adsk::cam::CAM', setups=Collection(setups), manufacturingModels=Collection(),
                     getMachiningTime=lambda op, scale, rapid, change: op.machining)
         root = Thing('adsk::fusion::Component', name=f'Job v{data_file.versionNumber}',
-                     bRepBodies=Collection(bodies), allOccurrences=Collection())
+                     bRepBodies=Collection(bodies), allOccurrences=Collection(),
+                     isSketchFolderLightBulbOn=True)
+        self.root = root
         design = Thing(
             'adsk::fusion::Design', designType=1, rootComponent=root,
+            allComponents=Collection([root, *linked]),
             timeline=Collection(features), allParameters=Collection(dimensions),
             unitsManager=types.SimpleNamespace(
                 defaultLengthUnits='in',
                 formatInternalValue=lambda v, unit, show: f'{v / 2.54:.3f} in'))
+        root.parentDesign = types.SimpleNamespace(parentDocument=self)
         products = {'CAMProductType': cam, 'DesignProductType': design}
         self.products = types.SimpleNamespace(itemByProductType=products.get)
         self.documentReferences = Collection(links)

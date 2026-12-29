@@ -22,6 +22,7 @@ from camchanges_tests.samples import adaptive, history, tool
     ({'v': 8000.0, 'k': 4, 'e': '8000'}, '8000 rpm'),
     ({'v': True, 'e': 'true'}, 'On'),
     ({'v': 'both ways', 'e': "'both ways'"}, 'both ways'),
+    ({'v': 'level10', 'n': '100%', 'e': "'level10'"}, '100%'),
     ({'v': 5.0, 'k': 1, 'e': 'tool_diameter * 2'}, '1.9685 in  (formula: tool_diameter * 2)'),
 ])
 def test_setting_text(setting, shown):
@@ -64,6 +65,12 @@ def test_edited_preset_is_named():
     preset = lambda feed: {'start-values': {'presets': [{'name': 'Alu', 'guid': feed, 'v_f': feed}]}}
     [line] = tools.differences(tool(**preset(10)), tool(**preset(20)))
     assert (line['label'], line['after']) == ('Cutting data preset “Alu”', 'edited')
+
+
+def test_another_tools_presets_are_one_line():
+    preset = lambda *names: {'start-values': {'presets': [{'name': n} for n in names]}}
+    lines = tools.differences(tool(**preset('Alu')), tool(diameter=0.25, **preset('Steel', 'Brass')))
+    assert [l['after'] for l in lines if 'preset' in l['key']] == ['cutting presets differ']
 
 
 def test_items_sharing_a_key_are_not_paired_by_it():
@@ -137,7 +144,7 @@ def finish(app, source):
 
 
 # Version 2 of the samples, as History shows it: two seconds after Fusion's own time.
-SAVED = datetime.datetime.fromtimestamp(1_700_000_000 + 2 * 86400 + 2)
+SAVED = datetime.datetime(2026, 1, 31, 2, 5, 9)
 AT = {'kind': 'time', 'time': SAVED.isoformat(), 'who': 'Programmer'}
 
 
@@ -163,6 +170,10 @@ def test_a_whole_run_at_a_time_from_history(home):
     assert run.comparison['counts']['operationsChanged'] == 1
     assert run.comparison['before']['saved_on'] == versions.date_text(SAVED)
     assert run.comparison['before']['saved_by'] == 'Programmer'
+    assert run.comparison['after']['saved_on'] == 'Feb 1, 2026, 2:05:07 AM'
+    # Sketches are hidden for the pictures, never in the user's own document.
+    assert old.root.isSketchFolderLightBulbOn is False
+    assert now.root.isSketchFolderLightBulbOn is True
     assert old.closed_with is False      # closed, and never saved
     assert now.closed_with is None       # the user's own document stays open
     [pair] = run.result_pictures()
@@ -171,11 +182,23 @@ def test_a_whole_run_at_a_time_from_history(home):
     assert 'operation ids in both: 1, only older: 0' in log
 
 
+def test_hiding_sketches_leaves_linked_designs_alone(home):
+    old, now = documents()
+    # The user has the vise open too; the older version is linked to the same one.
+    vise = f.Document(f.DataFile(1, []), [])
+    old = f.Document(old.dataFile, [f.setup(1, 'S', [adaptive(10, 'A')])],
+                     bodies=[f.body('Body1', (0, 0, 0, 5, 5, 2))], linked=[vise.root])
+    finish(make_app(old, now), AT)
+    assert old.root.isSketchFolderLightBulbOn is False
+    assert vise.root.isSketchFolderLightBulbOn is True
+
+
 def test_an_older_one_the_user_opened_is_used_and_left_open(home):
     old, now = documents()
     # They just opened the older one, so that is the one in front.
     app = make_app(old, now, f.Documents([now, old], {}), front=old)
     run = finish(app, {'kind': 'open'})
+    assert old.root.isSketchFolderLightBulbOn is True
     [entry] = [e for s in run.comparison['sections'] for e in s['entries']]
     assert (entry['changes'][0]['before'], entry['changes'][0]['after']) == ('0.5 in', '0.25 in')
     assert old.closed_with is None and now.closed_with is None
@@ -259,6 +282,15 @@ def test_both_sides_share_one_camera_and_only_smaller_changed_bodies_get_their_o
     plan = views.plan(before, after, comparison)
     assert [p['title'] for p in plan] == ['Whole part', 'Pin']
     assert plan[1]['camera']['target'] == [1.5, 1.5, 2.5]
+
+
+def test_the_whole_part_is_what_the_setups_machine_not_the_fixture():
+    side = _side(pallet=[-50, -50, -50, 50, 50, 0], vise=[-5, -5, 0, 5, 5, 4])
+    side['setups'] = [{'part': [0, 0, 4, 2, 2, 5]}]
+    comparison = {'sections': [{'id': 'bodies', 'entries': [{'id': 'body:vise', 'title': 'Vise'}]}]}
+    plan = views.plan(side, side, comparison)
+    assert plan[0]['camera']['target'] == [1, 1, 4.5]
+    assert [p['title'] for p in plan] == ['Whole part', 'Vise']
 
 
 # --- notes, names, report -----------------------------------------------------------

@@ -17,7 +17,10 @@ def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
     new = {b['key']: b for b in after['design']['bodies'] if b['box'] and b['visible']}
     if not old and not new:
         return []
-    whole = _union([b['box'] for b in list(old.values()) + list(new.values())])
+    # What the setups machine, or everything when they do not say.
+    parts = [s['part'] for side in (before, after) for s in side.get('setups', [])
+             if s.get('part')]
+    whole = _union(parts or [b['box'] for b in list(old.values()) + list(new.values())])
     pairs = [{'title': 'Whole part', 'sides': ['before', 'after'], 'camera': _camera(whole)}]
     changed = [e for s in comparison['sections'] if s['id'] == 'bodies' for e in s['entries']]
     for entry in changed:
@@ -26,7 +29,8 @@ def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
         if not sides:
             continue
         box = _union([bodies[key]['box'] for bodies in (old, new) if key in bodies])
-        if _diagonal(box) >= _WHOLE * _diagonal(whole):
+        both = _diagonal(_union([box, whole]))
+        if min(_diagonal(box), _diagonal(whole)) >= _WHOLE * both:
             continue
         camera = _camera(box)
         if any(pair['camera'] == camera for pair in pairs):

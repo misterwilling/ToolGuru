@@ -97,14 +97,14 @@ def _settings(context: _Context, entry: dict, before: dict, after: dict,
             elif not _is_switch_off(new):
                 entry['follows'].append(_line(
                     entry['id'], name, new['t'], 'not used',
-                    values.text(new, context.unit, context.angle)))
+                    values.text(new, context.unit, context.angle, formula=False)))
             continue
         if values.same(old, new):
             continue
-        shown = values.pair(old, new, context.unit, context.angle)
-        line = _line(entry['id'], name, new['t'], *shown)
         follows = (old.get('e') == new.get('e') or not new.get('w', True)
                    or (tool_changed and _describes_tool(name)))
+        shown = values.pair(old, new, context.unit, context.angle, formula=not follows)
+        line = _line(entry['id'], name, new['t'], *shown)
         entry['follows' if follows else 'changes'].append(line)
 
 
@@ -404,12 +404,10 @@ def _dimensions(context: _Context) -> dict:
             equal = a['expression'] == b['expression']
         if equal:
             continue
+        follows = a['expression'] == b['expression']
         line = _line('dims', f'{key[0]}.{key[1]}', _dimension_label(b),
-                     _dimension_text(a), _dimension_text(b))
-        if a['expression'] == b['expression']:
-            followed.append(line)
-        else:
-            edited['changes'].append(line)
+                     _dimension_text(a, not follows), _dimension_text(b, not follows))
+        (followed if follows else edited['changes']).append(line)
     for key, a in old.items():
         if key not in new and a['user']:
             edited['changes'].append(_line('dims', f'{key[0]}.{key[1]}', _dimension_label(a),
@@ -424,8 +422,8 @@ def _dimension_label(p: dict) -> str:
     return f"{p['name']} ({owner})" if owner else p['name']
 
 
-def _dimension_text(p: dict) -> str:
-    if p.get('text') and not values.is_literal(p['expression']):
+def _dimension_text(p: dict, formula: bool = True) -> str:
+    if formula and p.get('text') and not values.is_literal(p['expression']):
         return f"{p['text']}  (formula: {p['expression']})"
     return p.get('text') or p['expression']
 

@@ -18,6 +18,7 @@ from camchanges_lib.guarded import Reader, items, quiet, short_type, words
 # change time (s). Only distances and feed time are used, which do not depend
 # on the last two.
 _FEED_SCALE, _RAPID, _TOOL_CHANGE = 100.0, 10.0, 0.0
+
 # Fusion titles the settings of every height just "From" and "Offset".
 _HEIGHTS = {'clearanceHeight': 'Clearance height', 'retractHeight': 'Retract height',
             'feedHeight': 'Feed height', 'topHeight': 'Top height',
@@ -52,12 +53,24 @@ def read(cam: adsk.cam.CAM, reader: Reader) -> tuple[list[dict], dict[str, dict]
             operation['previous'] = operations[k - 1]['name'] if k else ''
         setups.append({
             **_base(reader, setup, 'setup', titles),
+            'part': _part_box(reader, setup),
             'machine': ' '.join(p for p in (machine.vendor, machine.model) if p) if machine else '',
             'wcs': reader.get('work coordinate system',
                               lambda: [round(v, 7) for v in setup.workCoordinateSystem.asArray()]),
             'operations': operations,
         })
     return setups, tool_table
+
+
+def _part_box(reader: Reader, setup: adsk.cam.Setup) -> list[float] | None:
+    """Around what the setup machines, without its fixture. None when nothing
+    was picked, which to Fusion means everything."""
+    models = items(reader.get('setup model', lambda: setup.models))
+    boxes = [box for box in (_place(model).get('box') for model in models) if box]
+    if not boxes:
+        return None
+    return ([min(b[k] for b in boxes) for k in range(3)]
+            + [max(b[k + 3] for b in boxes) for k in range(3)])
 
 
 def _walk(cam: adsk.cam.CAM, reader: Reader, children: Any, path: list[str],
@@ -121,6 +134,8 @@ def _settings(reader: Reader, item: Any, strategy: str, titles: dict) -> dict[st
             if kind in ('FloatParameterValue', 'IntegerParameterValue', 'BooleanParameterValue',
                         'StringParameterValue', 'ChoiceParameterValue'):
                 entry['v'] = quiet(lambda: value.value)
+            if kind == 'ChoiceParameterValue' and shown:
+                entry['n'] = _choice_name(value)
             if kind == 'FloatParameterValue':
                 entry['k'] = (values.SURFACE_SPEED if name == 'tool_surfaceSpeed'
                               else int(value.type))
@@ -129,6 +144,15 @@ def _settings(reader: Reader, item: Any, strategy: str, titles: dict) -> dict[st
                 entry['d'] = entry['e'] == quiet(lambda: parameter.systemDefaultExpression)
         found[name] = entry
     return found
+
+
+def _choice_name(value: Any) -> str:
+    """What Fusion's own dialog calls a choice: '100%' for 'level10'."""
+    listed = quiet(value.getChoices)
+    if not listed:
+        return ''
+    names, held = listed[-2:]   # the held ones are written as expressions
+    return dict(zip(held, names)).get(f"'{value.value}'", '')
 
 
 def _objects(reader: Reader, value: Any) -> list[dict]:

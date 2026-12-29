@@ -65,7 +65,8 @@ def same(a: dict, b: dict) -> bool:
     return x == y
 
 
-def text(setting: dict, unit: str, angle: float | None, places: int | None = None) -> str:
+def text(setting: dict, unit: str, angle: float | None, places: int | None = None,
+         formula: bool = True) -> str:
     value, kind = setting.get('v'), setting.get('k')
     expression = setting.get('e', '')
     if isinstance(value, bool):
@@ -88,17 +89,18 @@ def text(setting: dict, unit: str, angle: float | None, places: int | None = Non
         else:
             shown = number_text(value, places or 4)
     elif isinstance(value, str):
-        shown = value or '(empty)'
+        shown = setting.get('n') or value or '(empty)'
     else:
         return expression.strip("'") or '(empty)'
-    if isinstance(value, str) or not expression or is_literal(expression):
+    if not formula or isinstance(value, str) or not expression or is_literal(expression):
         return shown
     return f'{shown}  (formula: {expression})'
 
 
-def pair(a: dict, b: dict, unit: str, angle: float | None) -> tuple[str, str]:
+def pair(a: dict, b: dict, unit: str, angle: float | None, formula: bool = True
+         ) -> tuple[str, str]:
     """Both sides as text, with more decimals when rounding hides the change."""
-    before, after = text(a, unit, angle), text(b, unit, angle)
+    before, after = (text(s, unit, angle, None, formula) for s in (a, b))
     if before == after:
-        before, after = text(a, unit, angle, 7), text(b, unit, angle, 7)
+        before, after = (text(s, unit, angle, 7, formula) for s in (a, b))
     return before, after

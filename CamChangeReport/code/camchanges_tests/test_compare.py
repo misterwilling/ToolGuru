@@ -60,8 +60,26 @@ def test_what_a_new_tool_moved_is_kept_apart_from_the_edit():
     assert lines(entry) == {'Tool': ('T7 0.5 flat end mill', 'T12 0.375 flat end mill')}
     follows = lines(entry, 'follows')
     assert follows['Diameter'] == ('0.5 in', '0.375 in')
-    assert follows['Optimal Load'] == ('0.05 in  (formula: 0.1 * tool_diameter)',
-                                       '0.0375 in  (formula: 0.1 * tool_diameter)')
+    assert follows['Optimal Load'] == ('0.05 in', '0.0375 in')   # no formula: nobody edited it
+
+
+def test_an_edit_keeps_its_formula():
+    load = lambda e, v: f.parameter('stepover', 'Stepover', e, v * IN, 1)
+    result = run(one_setup(adaptive(10, 'Rough', extra=[load('0.4 * tool_diameter', 0.2)])),
+                 one_setup(adaptive(10, 'Rough', extra=[load('0.1 in', 0.1)])))
+    assert lines(entries(result)[0]) == {
+        'Stepover': ('0.2 in  (formula: 0.4 * tool_diameter)', '0.1 in')}
+
+
+def test_a_height_says_which_one_and_a_choice_reads_as_in_fusion():
+    height = lambda mode, offset: [
+        f.parameter('topHeight_mode', 'From', f"'{mode}'", mode),
+        f.parameter('topHeight_offset', 'Offset', f'{offset} in', offset * IN, 1)]
+    result = run(one_setup(adaptive(10, 'Rough', extra=height('from point', 0))),
+                 one_setup(adaptive(10, 'Rough', extra=height('from top', 0.1))))
+    assert lines(entries(result)[0]) == {
+        'Top height: From': ('from point in words', 'from top in words'),
+        'Top height: Offset': ('0 in', '0.1 in')}
 
 
 def test_a_tool_change_is_told_once_with_the_operations_it_touches():

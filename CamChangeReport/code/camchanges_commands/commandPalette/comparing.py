@@ -154,10 +154,12 @@ class Comparing:
                   ) -> dict[int, str]:
         """A report without pictures is still worth having, so a failure here
         is told and does not stop the comparison."""
+        # The user's own documents keep their display as it is.
+        hide_sketches = self.opened_here and doc == self.old
         folder = self.folder / 'pictures'
         folder.mkdir(exist_ok=True)
         try:
-            taken = pictures.take(app, doc, side, self.plan, folder)
+            taken = pictures.take(app, doc, side, self.plan, folder, hide_sketches)
         except RuntimeError as error:
             self.log.append(f'pictures {side} failed: {error}')
             taken = {}
