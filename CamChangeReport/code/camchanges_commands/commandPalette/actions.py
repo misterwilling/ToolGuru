@@ -10,6 +10,7 @@ from urllib.parse import quote
 from camchanges_lib import store
 from camchanges_lib.report import drawn, summary_lines
 from camchanges_lib.summary import headlines
+from camchanges_lib.views import MAP
 
 from .state import State
 
@@ -28,6 +29,10 @@ def view(state: State) -> dict:
             id_ for id_, note in state.notes.items() if note.get('hidden')})
         if state.comparison else [],
         'pictures': _addresses(state) if state.comparison else {},
+        # Around cuts that are too small to see in a picture, as in the report.
+        'rings': {id_: [[m['x'], m['y'], m['r']] for m in shot['marks']] for id_, shot in state.pictures.items()
+                  if shot['marks'] and '|' in id_ and not id_.startswith(MAP)} if state.comparison else {},
+        'cut': sorted({id_.rsplit('|', 2)[0] for id_, shot in state.pictures.items() if shot.get('cut')}),
         'notes': state.notes,
     }
 

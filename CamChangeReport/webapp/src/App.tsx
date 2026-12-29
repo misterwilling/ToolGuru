@@ -89,7 +89,7 @@ export function App() {
             : <p className="muted">Add a reason where it helps the programmer, and leave out what they do not need.
                 Then press Make PDF report.{leftOut > 0 && ` ${leftOut} left out.`}</p>}
           {comparison.areas.map((area) => (
-            <AreaBlock key={area.id} area={area} marks={marks} pictures={state.pictures} />
+            <AreaBlock key={area.id} area={area} marks={marks} shown={state} />
           ))}
         </>
       )}

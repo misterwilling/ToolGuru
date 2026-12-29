@@ -34,6 +34,12 @@ export function sidesText(steps: Step[]): string {
   return sides.length > 0 ? `from ${sides.join(' and ')}` : ''
 }
 
+/** The setups of a step that is not in the same one as the first step. */
+export function otherSetups(step: Step, steps: Step[]): string {
+  const first = steps[0]?.paths[0]?.setup
+  return [...new Set(step.paths.map((p) => p.setup))].filter((s) => s !== first).join(', ')
+}
+
 /** A mark can be left from an area that is no longer there. */
 export function hiddenCount(areas: { id: string }[], notes: Record<string, Note>): number {
   return areas.filter((a) => notes[a.id]?.hidden).length

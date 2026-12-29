@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProgramFile, Version } from './types'
-import { firstChoice, hiddenCount, isAppState, fileLabel, saversTell, sidesText, stepText } from './utils'
+import { firstChoice, hiddenCount, isAppState, fileLabel, otherSetups, saversTell, sidesText, stepText } from './utils'
 
 const version = (n: number, extra: Partial<Version> = {}): Version => ({
   version: n, saved_by: 'A', saved_on: '', comment: '', suggested: false, ...extra,
@@ -33,7 +33,7 @@ describe('fileLabel', () => {
 
 describe('stepText', () => {
   it('counts a step only when it is done more than once', () => {
-    const step = { method: 'Contour', tool: '3/16 in bull', figures: '', times: 1, sides: ['+Y'] }
+    const step = { method: 'Contour', tool: '3/16 in bull', figures: '', times: 1, sides: ['+Y'], paths: [] }
     expect(stepText(step)).toBe('Contour, 3/16 in bull')
     expect(stepText({ ...step, times: 2 })).toBe('2 × Contour, 3/16 in bull')
   })
@@ -47,9 +47,17 @@ describe('hiddenCount', () => {
 
 describe('sidesText', () => {
   it('names each side once', () => {
-    const step = (...sides: string[]) => ({ method: 'Contour', tool: '', figures: '', times: 1, sides })
+    const step = (...sides: string[]) => ({ method: 'Contour', tool: '', figures: '', times: 1, sides, paths: [] })
     expect(sidesText([step('+Y'), step('+Y', '−Y')])).toBe('from +Y and −Y')
     expect(sidesText([step()])).toBe('')
+  })
+})
+
+describe('otherSetups', () => {
+  it('names a setup only when it is not the first one', () => {
+    const step = (setup: string) => ({ method: 'Contour', tool: '', figures: '', times: 1, sides: [], paths: [{ setup }] })
+    const steps = [step('Setup1'), step('Setup1'), step('Setup2')]
+    expect(steps.map((s) => otherSetups(s, steps))).toEqual(['', '', 'Setup2'])
   })
 })
 

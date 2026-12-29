@@ -661,8 +661,9 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict], before: dic
             opposite.setdefault(text, []).append((area['title'], [by_id[i] for i in ids]))
     for text, about in opposite.items():
         add(f'{_listed([title for title, _ in about], 6)}: {text}.', [r for _, rs in about for r in rs])
-    for text in _note_lines(before, after, found):
-        add(text, [])
+    for text, titles in _note_lines(before, after, found):
+        ids = [a['id'] for a in found if a['title'] in titles]
+        lines.append({'text': text, 'areas': ids})
     turned: dict[str, list[dict]] = {}
     for r in new:
         was = old.get(r['partner'] or '')
@@ -751,14 +752,20 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict], before: dic
     return lines
 
 
-def _note_lines(before: dict, after: dict, found: list[dict]) -> list[str]:
+def _note_lines(before: dict, after: dict, found: list[dict]) -> list[tuple[str, list[str]]]:
+    """A note that was left as it was, with the areas it seems to be about."""
     lines = []
     earlier = {s['id']: s.get('notes') for s in before['setups']}
     for s in after['setups']:
         note = ' '.join((s.get('notes') or '').split())
         if note and s.get('notes') == earlier.get(s['id']) and found:
-            lines.append(f'The note of {_quoted([s["name"]])} was not changed: “{note[:_NOTE]}'
-                         f'{"…" if len(note) > _NOTE else ""}” Ask the shop where it differs from this report.')
+            told = set(re.findall(r'[a-z]{5,}', note.lower()))
+            about = [a['title'] for a in found if a['status'] != 'changed'
+                     and told & set(re.findall(r'[a-z]{5,}', a['title'].lower()))]
+            ask = (f'But this changed: {_listed([_lower(t) for t in about])}. Ask the shop which is right.' if about
+                   else 'Ask the shop where it differs from this report.')
+            lines.append((f'The note of {_quoted([s["name"]])} was not changed: “{note[:_NOTE]}'
+                          f'{"…" if len(note) > _NOTE else ""}” {ask}', about))
     return lines
 
 
@@ -924,6 +931,8 @@ def headlines(summary: dict, hidden: set[str] = frozenset()) -> list[tuple[str, 
     elif cad['part']:
         points.append(('Part', f'The part model changed: {_listed(cad["part"])}.'))
     points += _setup_points(summary['setup'])
+    if summary['axes']:
+        points.append(('Sides', summary['axes']))
     points += _rough_points(shown)
     points += _finish_points(shown)
     points += _hole_points(shown, summary['unit'])

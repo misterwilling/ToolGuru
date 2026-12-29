@@ -305,9 +305,9 @@ def test_a_holder_of_another_taper_and_an_old_note_are_told(monkeypatch):
     ops = [op(n, f'Pass {n}', 'contour2d', n, [SLOT]) for n in (81, 82, 83)]
     old, new = program(), program(*ops)
     for p in (old, new):
-        p['setups'][0]['notes'] = 'Outside is done on the EDM'
+        p['setups'][0]['notes'] = 'Slots are done on the EDM'
     assert told(compare.compare(old, new)['summary']) == [
-        'The note of “Setup1” was not changed: “Outside is done on the EDM” Ask the shop where it differs from this report.',
+        'The note of “Setup1” was not changed: “Slots are done on the EDM” Ask the shop where it differs from this report.',
         'T83 is in a BT 40 holder; the others that give a taper are CAT 40.']
 
 
@@ -350,3 +350,13 @@ def test_a_cutter_that_only_got_another_number_says_so_in_both_lists(monkeypatch
     result = summed([op(1, 'Hole', 'drill', 91, [HOLE])], [op(1, 'Hole', 'drill', 92, [HOLE])])
     assert [(t['number'], t['now']) for t in result['tools']['gone']] == [('T91', 'T92')]
     assert result['tools']['now'][0]['note'] == 'the same cutter as T91 before'
+
+
+def test_an_old_note_names_the_work_it_seems_to_be_about():
+    old, new = program(), program(op(1, 'Outer profile', 'contour2d', 2, [SLOT]))
+    for p in (old, new):
+        p['setups'][0]['notes'] = 'Profile is finished on the EDM'
+    result = compare.compare(old, new)['summary']
+    assert result['check'] == [{'areas': [result['areas'][0]['id']], 'text': (
+        'The note of “Setup1” was not changed: “Profile is finished on the EDM” '
+        'But this changed: outer profile. Ask the shop which is right.')}]

@@ -25,6 +25,7 @@ export interface Step {
   figures: string
   times: number
   sides: string[]
+  paths: { setup: string }[]
 }
 
 /** One area of the part, with what cut it before and what cuts it now. */
@@ -67,6 +68,10 @@ export interface AppState {
   headlines: [string, string][]
   /** Addresses by `shotId`, only of the steps that have a picture. */
   pictures: Record<string, string>
+  /** Around cuts too small to see, by `shotId`: x, y and size, as parts of the picture. */
+  rings: Record<string, [number, number, number][]>
+  /** The areas shown with the part cut open. */
+  cut: string[]
   notes: Record<string, Note>
   theme: 'light' | 'dark'
 }
