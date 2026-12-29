@@ -56,10 +56,10 @@ h2 { font-size: 11.5pt; margin: 9pt 0 4pt; break-after: avoid; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 thead { display: table-header-group; } tr { break-inside: avoid; }
 th { font-size: 7.5pt; text-align: left; color: #555c67; font-weight: normal; padding: 0 6pt 2pt 0; border-bottom: 1pt solid #15181d; }
-td { padding: 2.5pt 6pt 2.5pt 0; border-bottom: .5pt solid #cfd3d9; vertical-align: top; overflow-wrap: anywhere; }
+td { padding: 1.5pt 6pt 1.5pt 0; border-bottom: .5pt solid #cfd3d9; vertical-align: top; overflow-wrap: anywhere; }
 .number { display: inline-block; min-width: 13pt; height: 13pt; line-height: 13pt; border-radius: 7pt; background: #15181d; color: #fff; font-weight: bold; font-size: 8pt; text-align: center; }
 .times { display: flex; justify-content: space-between; font-size: 7.5pt; }
-.bar { display: block; height: 3.6pt; margin: 1.5pt 0; border: .75pt solid #15181d; min-width: 1.5pt; } .bar.now { background: #15181d; }
+.bar { display: block; height: 3pt; margin: .75pt 0; border: .75pt solid #15181d; min-width: 1.5pt; } .bar.now { background: #15181d; }
 .tag { font-size: 7pt; font-weight: bold; text-transform: uppercase; padding: .5pt 3.5pt; border: 1pt solid #15181d; white-space: nowrap; }
 .tag.new { background: #15181d; color: #fff; } .tag.gone { border-style: dashed; }
 .row { display: grid; gap: 12pt; break-inside: avoid; } .lead { break-inside: avoid; }
@@ -93,13 +93,9 @@ td { padding: 2.5pt 6pt 2.5pt 0; border-bottom: .5pt solid #cfd3d9; vertical-ali
 
 
 # Fusion's light blue is as bright as the grey part in a black and white print, so the
-# more a colour leans to blue, the darker it is made. Greys stay as they are. Its
-# lines are one pixel, so on white paper they are also made a little wider.
-_WIDER = 0.3             # on each side, in CSS pixels
+# more a colour leans to blue, the darker it is made. Greys stay as they are.
 _INK = ('<svg width="0" height="0" style="position:absolute"><filter id="ink" color-interpolation-filters="sRGB">'
-        '<feColorMatrix values="1.5 0 -.5 0 0  .5 1 -.5 0 0  .5 0 .5 0 0  0 0 0 1 0" result="dark"/>'
-        '<feFlood flood-color="#fff"/><feComposite in="dark" operator="over"/>'
-        f'<feMorphology operator="erode" radius="{_WIDER}"/></filter></svg>')
+        '<feColorMatrix values="1.5 0 -.5 0 0  .5 1 -.5 0 0  .5 0 .5 0 0  0 0 0 1 0"/></filter></svg>')
 
 
 def build(comparison: dict, notes: dict[str, dict], pictures: list[dict], level: int = 0) -> str:
