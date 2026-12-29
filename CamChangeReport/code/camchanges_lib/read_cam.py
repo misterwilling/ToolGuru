@@ -59,7 +59,9 @@ def read(cam: adsk.cam.CAM, reader: Reader) -> tuple[list[dict], dict[str, dict]
             operation['previous'] = operations[k - 1]['name'] if k else ''
         setups.append({
             **_base(reader, setup, 'setup', titles),
-            'part': _part_box(reader, setup),
+            'part': _box_around(items(reader.get('setup model', lambda: setup.models))),
+            # Only when the stock is a body of the design; other stock has no place to ask for.
+            'stock': _box_around(items(quiet(lambda: setup.stockSolids))),
             'machine': ' '.join(p for p in (machine.vendor, machine.model) if p) if machine else '',
             'wcs': [round(v, 7) for v in frame] if frame else None,
             'operations': operations,
@@ -67,10 +69,9 @@ def read(cam: adsk.cam.CAM, reader: Reader) -> tuple[list[dict], dict[str, dict]
     return setups, tool_table
 
 
-def _part_box(reader: Reader, setup: adsk.cam.Setup) -> list[float] | None:
-    """Around what the setup machines, without its fixture. None when nothing
-    was picked, which to Fusion means everything."""
-    models = items(reader.get('setup model', lambda: setup.models))
+def _box_around(models: list) -> list[float] | None:
+    """Around what was picked. None when nothing was, which for the model of a setup
+    means everything."""
     boxes = [box for box in (_place(model).get('box') for model in models) if box]
     if not boxes:
         return None
@@ -178,7 +179,62 @@ def _settings(reader: Reader, item: Any, strategy: str, titles: dict) -> dict[st
                 entry['w'] = bool(parameter.isEditable)
                 entry['d'] = entry['e'] == quiet(lambda: parameter.systemDefaultExpression)
         found[name] = entry
+        if name == 'holeFaces' and shown:
+            entry['alike'] = quiet(lambda: _alike_holes(item, value.value)) or []
     return found
+
+
+def _alike_holes(item: Any, picked: Any) -> list[list[float]]:
+    """The holes that Fusion cuts besides the picked ones, where it is told to take
+    all of the same diameter. Only the picked face is in the selection."""
+    def on(name: str) -> bool:
+        return quiet(lambda: item.parameters.itemByName(name).value.value) is True
+    if not on('selectSameDiameter'):
+        return []
+    faces = [f for f in picked if short_type(f) == 'BRepFace' and short_type(f.geometry) == 'Cylinder']
+    seen, found = [f.geometry for f in faces], []
+    for face in faces:
+        hole = face.geometry
+        length = _along(_place(face)['box'], hole.axis)
+        for other in items(face.body.faces):
+            if short_type(other.geometry) != 'Cylinder':
+                continue
+            round_ = other.geometry
+            if (abs(round_.radius - hole.radius) > 1e-4 or not round_.axis.isParallelTo(hole.axis)
+                    or any(_same_line(round_, s) for s in seen) or not _is_hole(other)):
+                continue
+            box = _place(other)['box']
+            ends = _along(box, hole.axis)
+            if on('selectSameDepth') and abs((ends[1] - ends[0]) - (length[1] - length[0])) > 1e-3:
+                continue
+            if on('selectSameTopZ') and max(abs(a - b) for a, b in zip(ends, length)) > 1e-3:
+                continue
+            seen.append(round_)
+            found.append(box)
+    return found
+
+
+def _along(box: list[float], axis: Any) -> tuple[float, float]:
+    k = max(range(3), key=lambda n: abs((axis.x, axis.y, axis.z)[n]))
+    return box[k], box[k + 3]
+
+
+def _same_line(a: Any, b: Any) -> bool:
+    """Parallel cylinders around one axis, such as the two halves of a hole."""
+    off = [getattr(a.origin, k) - getattr(b.origin, k) for k in 'xyz']
+    way = [getattr(b.axis, k) for k in 'xyz']
+    along = sum(p * q for p, q in zip(off, way))
+    return sum((p - along * q) ** 2 for p, q in zip(off, way)) < 1e-6
+
+
+def _is_hole(face: Any) -> bool:
+    """A hole's face looks at its axis, a pin's away from it."""
+    point, origin = face.pointOnFace, face.geometry.origin
+    normal = _normal(face)
+    way = [getattr(face.geometry.axis, k) for k in 'xyz']
+    off = [getattr(point, k) - getattr(origin, k) for k in 'xyz']
+    along = sum(p * q for p, q in zip(off, way))
+    return normal is not None and sum(n * (p - along * q) for n, p, q in zip(normal, off, way)) < 0
 
 
 def _choice_name(value: Any) -> str:

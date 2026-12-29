@@ -245,3 +245,13 @@ def test_milling_a_bigger_hole_is_no_warning():
     (1.25, 'inches', '1-1/4 in'), (1.0, 'inches', '1 in'), (4, 'millimeters', '4 mm')])
 def test_cutter_sizes_read_as_on_the_tool(size, unit, shown):
     assert summary.size_text(size, unit) == shown
+
+
+def test_a_hole_area_counts_the_holes_it_stands_for():
+    drill = op(7, '5mm drill', 'drill', 3, [HOLE])
+    more = op(7, '5mm drill', 'drill', 6, [HOLE])
+    for one in (drill, more):
+        one['settings']['holeFaces']['alike'] = [[v + 3 for v in HOLE]]
+    [area] = summed([drill], [more])['areas']
+    assert area['title'] == '5 mm holes (2)'
+    assert len(area['now'][0]['paths'][0]['boxes']) == 2

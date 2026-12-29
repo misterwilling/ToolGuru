@@ -19,10 +19,13 @@ _SIDES = {'before': 'before', 'now': 'after'}    # of an area, and of the compar
 _LEADS_TELL = ('outside', 'wall', 'edge')
 _MARGIN = 1.4            # around what is cut, because the tool runs outside of it
 SHAPE = 3 / 4            # of a picture, height to width; Fusion fits the height
-_CONTEXT = 0.35          # a small feature is shown with this much of the part
+_CONTEXT = 0.2           # a small feature is shown with this much of the part
+_SMALL = 0.3             # of the part's size: seen from closer and nearly along the tool
 # From the front, right and above: the usual "iso" corner view.
 _CORNER = (1 / math.sqrt(3), -1 / math.sqrt(3), 1 / math.sqrt(3))
 _TILT = (0.3, 0.4)       # right and up off the tool axis, so that depth shows
+_TILT_SMALL = (0.12, 0.16)       # so that walls do not hide the floor of a small one
+_RINGED = 0.25           # an edge cut this much of its area's size is too small to see
 
 
 def shot_id(area_id: str, side: str, number: int) -> str:
@@ -53,14 +56,15 @@ def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
             left -= len(found)
     for area in areas:
         shots += chosen.get(area['id'], [])
-    return shots + _maps([a for a in areas if a['group'] == 'hole'], part)
+    stock = [s['stock'] for s in after.get('setups', []) if s.get('stock')]
+    return shots + _maps([a for a in areas if a['group'] == 'hole'], part, _union(stock) if stock else None)
 
 
 def _shot(id_: str, version: str, camera: dict, operations: tuple | list = (), *,
-          toolpaths: bool = True, leads: bool = False, missing: str = '', marks: tuple | list = (), seen: str = ''
-          ) -> dict:
+          toolpaths: bool = True, leads: bool = False, missing: str = '', marks: tuple | list = (), lines: tuple | list = (),
+          seen: str = '') -> dict:
     return {'id': id_, 'side': version, 'camera': camera, 'operations': list(operations),
-            'toolpaths': toolpaths, 'leads': leads, 'missing': missing, 'marks': list(marks), 'seen': seen}
+            'toolpaths': toolpaths, 'leads': leads, 'missing': missing, 'marks': list(marks), 'lines': list(lines), 'seen': seen}
 
 
 def _of_area(area: dict, part: list[float]) -> list[dict]:
@@ -70,11 +74,20 @@ def _of_area(area: dict, part: list[float]) -> list[dict]:
     for side, version in _SIDES.items():
         for n, step in enumerate(area[side]):
             stale = any(p['state'] != 'valid' for p in step['paths'])
+            camera = _camera(frame, _axis(step['paths']), part)
+            # A drill's path is a line along the tool, and an edge break's a tiny circle.
+            small = [] if stale or area['group'] != 'edge' else [
+                _mark(camera, box, p['axis'], area['id']) for p in step['paths'] for box in p['boxes']
+                if _size(box) < _size(frame) * _RINGED]
             shots.append(_shot(
-                shot_id(area['id'], side, n), version, _camera(frame, _axis(step['paths']), part),
+                shot_id(area['id'], side, n), version, camera,
                 [] if stale else [p['id'] for p in step['paths']], leads=area['kind'] in _LEADS_TELL,
-                missing='toolpath out of date or missing' if stale else ''))
+                missing='toolpath out of date or missing' if stale else '', marks=small))
     return shots
+
+
+def _size(box: list[float]) -> float:
+    return max(box[k + 3] - box[k] for k in range(3))
 
 
 def ranked(areas: list[dict]) -> list[dict]:
@@ -85,7 +98,7 @@ def ranked(areas: list[dict]) -> list[dict]:
     return sorted((a for a in areas if a['group'] != 'hole'), key=worth, reverse=True)
 
 
-def _maps(holes: list[dict], part: list[float]) -> list[dict]:
+def _maps(holes: list[dict], part: list[float], stock: list[float] | None) -> list[dict]:
     """The part from each side that holes are cut from, with their places."""
     by_side: dict[tuple, list[dict]] = {}
     for area in holes:
@@ -97,15 +110,47 @@ def _maps(holes: list[dict], part: list[float]) -> list[dict]:
     shots = []
     for (axis, version), areas in by_side.items():
         paths = [(a, p) for a in areas for step in a['now'] or a['before'] for p in step['paths']]
-        camera = _camera(_union([part] + [box for _, p in paths for box in p['boxes']]), list(axis), part)
+        frame = _union([part] + [box for _, p in paths for box in p['boxes']])
+        # Clearance holes can lie beside the part, in stock that the picture does not show.
+        beside = any(_outside(box, part, axis) for _, p in paths for box in p['boxes'])
+        around = stock if beside and stock and _size(stock) < 2.5 * _size(frame) else None
+        if around:
+            frame = _union([frame, around])
+        camera = _camera(frame, list(axis), part)
         marks: dict[tuple, dict] = {}
         for area, path in paths:
             for box in path['boxes']:
-                x, y = _seen(camera, [(box[k] + box[k + 3]) / 2 for k in range(3)])
-                marks.setdefault((area['id'], round(x, 2), round(y, 2)), {'area': area['id'], 'x': x, 'y': y})
+                mark = {**_mark(camera, box, path['axis'] and list(axis), area['id']),
+                        'beside': _outside(box, part, axis)}
+                marks.setdefault((area['id'], round(mark['x'], 2), round(mark['y'], 2)), mark)
         shots.append(_shot(f'{MAP}|{len(shots)}', version, camera, toolpaths=False, marks=marks.values(),
+                           lines=_edges(camera, around) if around else (),
                            seen=direction(list(axis))))
     return shots
+
+
+def _mark(camera: dict, box: list[float], axis: list[float] | None, area: str) -> dict:
+    """Where the tool goes in: the middle of the end of the box that looks at it.
+    `r` is half the size of the hole, as a fraction of the picture's height."""
+    half = [(box[k + 3] - box[k]) / 2 for k in range(3)]
+    way = axis or [0.0, 0.0, 0.0]
+    deep = sum(abs(w) * h for w, h in zip(way, half))
+    x, y = _seen(camera, [box[k] + half[k] + way[k] * deep for k in range(3)])
+    wide = max(h for h, w in zip(half, way) if abs(w) < 0.9)
+    return {'area': area, 'x': x, 'y': y, 'r': wide / camera['extent']}
+
+
+def _outside(box: list[float], part: list[float], axis: tuple | list) -> bool:
+    """Whether its middle is beside the part, seen along the tool."""
+    return any(not part[k] <= (box[k] + box[k + 3]) / 2 <= part[k + 3]
+               for k in range(3) if abs(axis[k]) < 0.9)
+
+
+def _edges(camera: dict, box: list[float]) -> list[list[float]]:
+    """The twelve edges of a box in the picture, each x, y, x, y."""
+    corners = [[box[k + 3 * (n >> k & 1)] for k in range(3)] for n in range(8)]
+    return [[*_seen(camera, corners[n]), *_seen(camera, corners[n | 1 << k])]
+            for n in range(8) for k in range(3) if not n >> k & 1]
 
 
 def _axis(paths: list[dict]) -> list[float] | None:
@@ -124,10 +169,12 @@ def _camera(box: list[float], axis: list[float] | None, part: list[float] | None
     if axis is None:
         way, up = _CORNER, (0.0, 0.0, 1.0)
     else:
+        small = part and _size(box) < _size(part) * _SMALL
+        tilt = _TILT_SMALL if small else _TILT
         up = (0.0, 0.0, 1.0) if abs(axis[2]) < 0.9 else (0.0, 1.0, 0.0)
         right = _cross(up, axis)
         # Seen from a little to the right and above of the tool axis.
-        way = tuple(axis[k] + _TILT[0] * right[k] + _TILT[1] * up[k] for k in range(3))
+        way = tuple(axis[k] + tilt[0] * right[k] + tilt[1] * up[k] for k in range(3))
         length = math.hypot(*way)
         way = tuple(v / length for v in way)
     right, above = _across(way, up)

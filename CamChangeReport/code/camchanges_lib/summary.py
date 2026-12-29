@@ -288,7 +288,9 @@ def _title(group: dict) -> str:
     if kind == 'hole':
         sizes = Counter(size for r in records for size in set(_SIZE_IN_NAME.findall(r['op']['name'])))
         if sizes and sizes.most_common(1)[0][1] * 2 >= len(records):
-            return f'{sizes.most_common(1)[0][0]} mm hole'
+            places = len({(round(b[0] + b[3], 1), round(b[1] + b[4], 1), round(b[2] + b[5], 1))
+                          for r in group['after'] or group['before'] for b in r['place']})
+            return f'{sizes.most_common(1)[0][0]} mm hole' + (f's ({places})' if places > 1 else '')
     names = [areas.words(r['op']['name']) for r in records]
     counts = Counter(word for found in names for word in found)
     enough = max(2, len(records) / 2) if len(records) > 1 else 1

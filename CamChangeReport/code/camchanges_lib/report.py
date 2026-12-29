@@ -82,7 +82,9 @@ td { padding: 1.5pt 6pt 1.5pt 4pt; border-bottom: .5pt solid #cfd3d9; vertical-a
 .step { width: var(--size); line-height: 1.2; }
 .shot { position: relative; aspect-ratio: 4 / 3; border: .75pt solid #8b919b; background: #fff; overflow: hidden; }
 .shot img { width: 100%; height: 100%; object-fit: cover; display: block; } .shot img.path { filter: url(#ink); }
-.shot i { position: absolute; left: 0; top: 0; background: var(--old); color: #fff; font: bold 7.5pt/11pt Arial, sans-serif; min-width: 11pt; text-align: center; }
+.shot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.key { display: inline-block; width: 14pt; height: 0; border-top: 2pt solid; vertical-align: middle; margin: 0 2pt 0 5pt; }
+.shot i { z-index: 1; position: absolute; left: 0; top: 0; background: var(--old); color: #fff; font: bold 7.5pt/11pt Arial, sans-serif; min-width: 11pt; text-align: center; }
 .now .shot i { background: var(--new); }
 .empty { display: flex; align-items: center; justify-content: center; text-align: center; color: #555c67; font-size: 7.5pt; padding: 12pt 4pt 4pt; }
 .step b, .step span { display: block; } .step b { font-size: 8.3pt; margin-top: 2pt; } .step span { font-size: 7.6pt; color: #3c424c; }
@@ -281,7 +283,8 @@ def _intro(unit: str) -> str:
             'Now replace the ones under Before. <em style="font-style:normal;font-weight:bold;background:#ffe9a8">Marked figures</em> '
             f'changed in a step that was kept. Lengths in {"inches" if unit == "in" else "mm"}, feeds in {unit}/min. Deep: maximum '
             'stepdown. Wide: optimal load. Stock: left on. Sides follow the axes of the model. '
-            'In the toolpaths, blue cuts, green leads in and out, pink ramps down.</p>')
+            'Red rings mark cuts too small to see.<br><b>Toolpath colors:</b><i class="key" style="color:#2f55c8"></i>cutting'
+            '<i class="key" style="color:#2c8f3c"></i>lead in and out<i class="key" style="color:#d64fb0"></i>ramping down</p>')
 
 
 def _group_sum(areas: list[dict]) -> str:
@@ -358,7 +361,11 @@ def drawn(area: dict) -> dict[str, str]:
     widest = drawings.widest([s['hole'] for side in ('before', 'now') for s in area[side] if s.get('hole')])
     return {views.shot_id(area['id'], side, n): svg for side in ('before', 'now')
             if all(s.get('hole') for s in area[side])
-            for n, svg in enumerate(drawings.steps([s['hole'] for s in area[side]], widest))}
+            for n, svg in enumerate(drawings.steps([{**s['hole'], 'both': _both_ends(s)} for s in area[side]], widest))}
+
+
+def _both_ends(step: dict) -> bool:
+    return any({f'+{k}', f'−{k}'} <= set(step['sides']) for k in 'XYZ')
 
 
 def _side(area: dict, side: str, pictures: dict[str, dict], draw: dict[str, str], caps: dict) -> str:
@@ -402,7 +409,7 @@ def _figures(step: dict, same: list[dict]) -> str:
     """What is different in a step that was kept is marked."""
     known = {part for s in same for part in s['figures'].split(' · ')}
     return ' · '.join(f'<em>{escape(p)}</em>' if same and p not in known else escape(p)
-                      for p in step['figures'].split(' · '))
+                      for p in step['figures'].split(' · ')).replace(' F', '\u00a0F')
 
 
 def _data(path: str) -> str:
@@ -415,7 +422,13 @@ def _picture(shot: dict | None, number: int) -> str:
     if not data:
         return (f'<div class="shot empty"><i>{number}</i>'
                 f'{escape(shot["missing"] if shot and shot["missing"] else "no picture")}</div>')
-    return f'<div class="shot"><i>{number}</i><img class="path" alt="" src="data:image/png;base64,{data}"></div>'
+    return f'<div class="shot"><i>{number}</i><img class="path" alt="" src="data:image/png;base64,{data}">{_rings(shot["marks"])}</div>'
+
+
+def _rings(marks: list[dict]) -> str:
+    return ('<svg viewBox="0 0 400 300">' + ''.join(
+        f'<circle cx="{m["x"] * 400:.1f}" cy="{m["y"] * 300:.1f}" r="{max(m["r"] * 300 + 8, 18):.1f}" fill="none" '
+        'stroke="#c0261c" stroke-width="5"/>' for m in marks) + '</svg>') if marks else ''
 
 
 def _image(svg: str, number: int) -> str:
@@ -426,16 +439,27 @@ def _image(svg: str, number: int) -> str:
 def _maps(areas: list[dict], pictures: dict[str, dict]) -> str:
     """Where the holes are, with the numbers of their areas."""
     numbers, out = {a['id']: a['number'] for a in areas}, ''
+    beside, stock = [], False
     for id_, shot in pictures.items():
         marks = [m for m in shot['marks'] if m['area'] in numbers]
         data = _data(shot['path']) if id_.startswith(f'{views.MAP}|') and marks else ''
         if data:
-            out += (f'<div class="map"><img alt="" src="data:image/png;base64,{data}">'
-                    f'<p>Seen from the {escape(shot["seen"])} side</p><svg viewBox="0 0 400 300">{_marks(marks, numbers)}</svg></div>')
+            beside += [numbers[m['area']] for m in marks if m['beside']]
+            stock = stock or bool(shot['lines'])
+            out += (f'<div class="map"><img class="path" alt="" src="data:image/png;base64,{data}">'
+                    f'<p>Seen from the {escape(shot["seen"])} side</p><svg viewBox="0 0 400 300">{_outline(shot["lines"])}{_marks(marks, numbers)}</svg></div>')
     text = ('In the drawings, <b style="color:#c06a00">orange</b> is what the step removes and the ring is a cutter that goes '
             'round. Widths are to scale within one area, depths are not.')
+    if beside:
+        text = (f'<b>{" and ".join(str(n) for n in dict.fromkeys(beside))}</b>: in the material around the finished part'
+                f'{" (dashed)" if stock else ", which is not drawn"}.<br>{text}')
     return (f'<div class="maps">{out}<p class="small">{"<b>Where the holes are</b>, by the numbers of the areas below.<br>" if out else ""}'
             f'{text}</p></div>')
+
+
+def _outline(lines: list[list[float]]) -> str:
+    return ''.join(f'<path d="M{a * 400:.1f} {b * 300:.1f}L{c * 400:.1f} {d * 300:.1f}" stroke="#6b7480" '
+                   'stroke-width="1.2" stroke-dasharray="6 4"/>' for a, b, c, d in lines)
 
 
 def _marks(marks: list[dict], numbers: dict[str, int]) -> str:
@@ -448,7 +472,7 @@ def _marks(marks: list[dict], numbers: dict[str, int]) -> str:
             if all(abs(at[0] - a) > 24 or abs(at[1] - b) > 22 for a, b in taken):
                 break
         taken += [at, (x, y)]
-        out += (f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="none" stroke="#c0261c" stroke-width="2.5"/>'
+        out += (f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{max(mark["r"] * 300 + 1.5, 6):.1f}" fill="none" stroke="#c0261c" stroke-width="2.5"/>'
                 f'<path d="M{x:.1f} {y:.1f}L{at[0]:.1f} {at[1]:.1f}" stroke="#c0261c" stroke-width="1.5"/>'
                 f'<circle cx="{at[0]:.1f}" cy="{at[1]:.1f}" r="11" fill="#2c7540" stroke="#fff" stroke-width="1.5"/>'
                 f'<text x="{at[0]:.1f}" y="{at[1] + 4.5:.1f}" font-family="Arial" font-size="13" font-weight="bold" '

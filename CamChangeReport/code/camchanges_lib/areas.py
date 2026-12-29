@@ -124,12 +124,13 @@ def _tell_spots_from_edges(records: list[dict]) -> None:
 
 def _boxes(op: dict, name: str) -> list[list[float]]:
     found = []
-    for item in (op['settings'].get(name) or {}).get('sel') or []:
+    setting = op['settings'].get(name) or {}
+    for item in setting.get('sel') or []:
         box = item.get('box')
         if not box:
             continue
         found += [union(box)] if isinstance(box[0], list) else [box]
-    return found
+    return found + (setting.get('alike') or [])
 
 
 def _place(record: dict, part: list[float] | None) -> tuple[list[list[float]], bool]:

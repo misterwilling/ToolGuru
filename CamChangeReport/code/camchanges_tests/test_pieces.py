@@ -291,8 +291,8 @@ def _step(id_, box, axis=(0, 0, 1), state='valid', **more):
             'paths': [{'id': id_, 'axis': list(axis), 'state': state, 'boxes': [box]}], **more}
 
 
-def _plan(*areas, part=()):
-    side = {'design': {'bodies': []}, 'setups': [{'part': [0, 0, 0, 10, 10, 2]}]}
+def _plan(*areas, part=(), **setup):
+    side = {'design': {'bodies': []}, 'setups': [{'part': [0, 0, 0, 10, 10, 2], **setup}]}
     return views.plan(side, side, {'summary': {'cad': {'part': part}, 'areas': areas}})
 
 
@@ -331,8 +331,29 @@ def test_holes_are_shown_on_one_picture_of_the_part_where_they_are():
     [shot] = _plan(hole, middle)
     assert (shot['side'], shot['toolpaths'], shot['seen']) == ('after', False, '+Z')
     corner, center = shot['marks']   # one mark for a place, however many steps cut it
-    assert (center['area'], center['x'], center['y']) == ('area:hole:9', 0.5, 0.5)
+    assert center['area'] == 'area:hole:9'
     assert corner['x'] < 0.5 < corner['y']   # left and below, as the hole is in the part
+    # On the end that the tool goes in, not the middle of the hole's depth.
+    assert (center['x'], center['y']) == views._seen(shot['camera'], [5, 5, 2])
+    assert (center['beside'], shot['lines']) == (False, [])
+
+
+def test_a_hole_beside_the_part_is_shown_in_the_stock_around_it():
+    hole = an_area(kind='hole', group='hole', before=[], now=[_step('1', [-3, 1, 0, -2, 2, 2])])
+    [shot] = _plan(hole, stock=[-4, 0, 0, 10, 10, 2])
+    assert shot['marks'][0]['beside'] is True and len(shot['lines']) == 12
+    ends = [v for line in shot['lines'] for v in line]
+    assert 0 < min(ends) and max(ends) < 1   # all of the stock is in the picture
+    assert _plan(hole)[0]['lines'] == []     # nothing to draw when no body was picked as stock
+
+
+def test_small_edge_cuts_get_a_ring():
+    area = an_area(kind='edge', group='edge', before=[], now=[
+        _step('1', [0, 0, 0, 10, 10, 1]), _step('2', [4, 4, 0, 5, 5, 1])])
+    outline, small = _plan(area)
+    assert outline['marks'] == [] and len(small['marks']) == 1
+    page = report.build(COMPARISON, {}, {})
+    assert report._rings(small['marks']).count('<circle') == 1 and '<circle' not in page
 
 
 def test_a_part_inside_an_occurrence_stays_visible():
@@ -388,6 +409,14 @@ def test_a_hole_is_drawn_as_wide_as_each_step_leaves_it():
     assert 'spot</text>' in spot
     assert 'Ø 2 mm (0.079 in)' in drill and 'width="37.0"' in drill   # half of the bore
     assert 'width="74.0"' in bore and 'width="37.0"' in bore          # what was there, and what is new
+
+
+def test_a_wide_step_before_a_narrow_one_does_not_go_through():
+    wide = {**_made('Contour', 3, 8.0), 'both': True}
+    first, rest = drawings.steps([wide, _made('Contour', 3, 6.0)], 8.0)
+    assert 'both ends</text>' in first and 'the rest</text>' in rest
+    [top] = drawings.steps([{**wide, 'both': False}, _made('Drill', 6, 6.0)], 8.0)[:1]
+    assert 'not through</text>' in top
 
 
 def test_a_hole_whose_size_is_not_known_says_so():
@@ -509,6 +538,39 @@ def test_pages_are_counted_from_the_pdf(tmp_path):
 
 
 # --- where an operation cuts, as Fusion tells it ---------------------------------------
+
+def _hole_face(owner, x, radius=0.1, depth=1.0, outward=-1):
+    point = types.SimpleNamespace(x=x + radius, y=0.0, z=0.0)
+    way = types.SimpleNamespace(x=0.0, y=0.0, z=1.0, isParallelTo=lambda other: True)
+    face = f.Thing(
+        'adsk::fusion::BRepFace', pointOnFace=point, body=owner,
+        geometry=f.Thing('adsk::core::Cylinder', radius=radius, axis=way,
+                         origin=types.SimpleNamespace(x=x, y=0.0, z=0.0)),
+        boundingBox=f.box(x - radius, -radius, 0, x + radius, radius, depth),
+        evaluator=types.SimpleNamespace(getNormalAtPoint=lambda p: (
+            True, types.SimpleNamespace(x=float(outward), y=0.0, z=0.0))))
+    owner.faces._items.append(face)
+    return face
+
+
+@pytest.mark.parametrize('settings, expected', [
+    ({'selectSameDiameter': True}, [2, 6]),
+    ({'selectSameDiameter': True, 'selectSameDepth': True}, [2]),
+    ({'selectSameDiameter': False}, []),
+])
+def test_holes_that_fusion_adds_to_the_picked_one_are_read(settings, expected):
+    owner = types.SimpleNamespace(faces=f.Collection([]))
+    picked = _hole_face(owner, 0)
+    _hole_face(owner, 0)                       # the other half of the picked hole
+    _hole_face(owner, 2)
+    _hole_face(owner, 4, outward=1)            # a pin
+    _hole_face(owner, 6, depth=3.0)
+    _hole_face(owner, 8, radius=0.2)
+    byName = {n: f.parameter(n, n, '', v) for n, v in settings.items()}
+    item = types.SimpleNamespace(parameters=types.SimpleNamespace(itemByName=byName.get))
+    found = read_cam._alike_holes(item, [picked])
+    assert [round((b[0] + b[3]) / 2, 3) for b in found] == expected
+
 
 def _oriented(picked, flip=False, own=True):
     held = {'overrideToolView': own, 'view_orientation_mode': 'axesZX',

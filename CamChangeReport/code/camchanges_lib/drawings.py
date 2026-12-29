@@ -18,10 +18,17 @@ _BLOCK, _LINE, _CUT, _TOOL = '#d5dae1', '#6b7480', '#f5a742', '#46505e'
 
 def steps(found: list[dict], widest: float) -> list[str]:
     """One SVG for each step, in order: each starts from the hole the last one left."""
-    out, hole = [], 0.0
-    for step in found:
-        out.append(_draw(step, hole, _WIDEST / widest if widest else 0))
-        hole = max(hole, step['hole'] or 0)
+    out, hole = [], (0.0, 0.0, 0.0)
+    for n, step in enumerate(found):
+        size = step['hole'] or 0
+        # A later step that cuts a smaller hole shows that this one does not go through.
+        short = any(0 < (s['hole'] or 0) < size - 0.02 for s in found[n + 1:])
+        cut = (size, 0.0 if short else size, size if step.get('both') or not short else 0.0)
+        new = tuple(max(a, b) for a, b in zip(hole, cut))
+        words = (', both ends' if step.get('both') else ', not through') if short else (
+            ', the rest' if size and hole[0] > size + 0.02 else '')
+        out.append(_draw(step, hole, new, _WIDEST / widest if widest else 0, words))
+        hole = new
     return out
 
 
@@ -31,9 +38,9 @@ def widest(found: list[dict]) -> float:
                default=0) or max((s['tool'] or 0 for s in found), default=0)
 
 
-def _draw(step: dict, before: float, scale: float) -> str:
-    old = before * scale
-    new = max(old, (step['hole'] or 0) * scale)
+def _draw(step: dict, before: tuple, after: tuple, scale: float, words: str) -> str:
+    """`before` and `after` are how wide the hole is at the top, middle and bottom."""
+    old = before[0] * scale
     tool = (step['tool'] or 0) * scale
     block = (f'<rect x="8" y="{_TOP}" width="{WIDTH - 16}" height="{_BOTTOM - _TOP}" fill="{_BLOCK}" '
              f'stroke="{_LINE}" stroke-width="1"/>')
@@ -43,9 +50,9 @@ def _draw(step: dict, before: float, scale: float) -> str:
         if not step['tool'] or step['method'] not in ('Spot', 'Countersink'):
             text = 'hole size not known'
     else:
-        parts = _slot(new, _CUT) + (_slot(old, '#fff') if old else '')
-        parts += _milling(step, new, tool) if step['method'] not in _ROUND else _turning(step, tool)
-        text = f'Ø {_plain(step["hole"], 2)} mm ({_plain(step["hole"] / 25.4, 3)} in)'
+        parts = _zones(after, scale, _CUT) + _zones(before, scale, '#fff')
+        parts += _milling(step, step['hole'] * scale, tool, after[1] < after[0] == step['hole']) if step['method'] not in _ROUND else _turning(step, tool)
+        text = f'Ø {_plain(step["hole"], 2)} mm ({_plain(step["hole"] / 25.4, 3)} in){words}'
         half = step['hole'] * scale / 2
         parts += (f'<path d="M{_MIDDLE - half:.1f} {_BOTTOM + 1}v5M{_MIDDLE + half:.1f} {_BOTTOM + 1}v5'
                   f'M{_MIDDLE - half:.1f} {_BOTTOM + 4}h{2 * half:.1f}" stroke="#15181d" stroke-width=".9"/>')
@@ -60,6 +67,17 @@ _ROUND = ('Drill', 'Ream', 'Tap')    # as wide as the hole
 
 def _plain(value: float, digits: int) -> str:
     return f'{value:.{digits}f}'.rstrip('0').rstrip('.')
+
+
+def _zones(sizes: tuple, scale: float, fill: str) -> str:
+    """The hole, in one piece where it is as wide all the way."""
+    if sizes[0] == sizes[1] == sizes[2]:
+        return _slot(sizes[0] * scale, fill) if sizes[0] else ''
+    tops = (_TOP, _TOP + 16, _BOTTOM - 16, _BOTTOM)
+    return ''.join(
+        f'<rect x="{_MIDDLE - v * scale / 2:.1f}" y="{tops[n]}" width="{v * scale:.1f}" '
+        f'height="{tops[n + 1] - tops[n]}" fill="{fill}" stroke="{_LINE}" stroke-width=".7"/>'
+        for n, v in enumerate(sizes) if v)
 
 
 def _slot(width: float, fill: str) -> str:
@@ -101,9 +119,9 @@ def _turning(step: dict, tool: float) -> str:
                   (left + bevel, end), (left, end - bevel)], lines)
 
 
-def _milling(step: dict, hole: float, tool: float) -> str:
+def _milling(step: dict, hole: float, tool: float, short: bool) -> str:
     """A cutter along the wall, and the way it goes round."""
-    right, end = _MIDDLE + hole / 2, _TOP + 24
+    right, end = _MIDDLE + hole / 2, _TOP + (14 if short else 26)
     left, corner = right - tool, min(step['radius'] / (step['tool'] or 1) * tool, tool / 2)
     around = max((hole - tool) / 2, 0)
     ring = '' if around < 1 else (
@@ -119,7 +137,7 @@ def _milling(step: dict, hole: float, tool: float) -> str:
 def _pointed(step: dict, old: float, tool: float) -> str:
     """A 90° point; how deep it goes is not known, so it is drawn the same each time."""
     half = 17 if step['method'] != 'Countersink' else max(old / 2 + 9, 17)
-    wide = min(max(tool, half * 2 + 8), 90) / 2
+    wide = min(max(tool, half * 2 + 6), 44) / 2
     cut = (f'<path d="M{_MIDDLE - half:.1f} {_TOP}h{2 * half:.1f}l{-half:.1f} {half:.1f}z" fill="{_CUT}" '
            f'stroke="{_LINE}" stroke-width=".7"/>')
     up = 10 if step['method'] != 'Countersink' else 14
