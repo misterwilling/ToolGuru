@@ -1,0 +1,54 @@
+"""Which pictures to take, worked out from the comparison. Pure Python."""
+
+from __future__ import annotations
+
+import math
+
+MAX_BODIES = 8          # more pairs than this is a wall of pictures
+_WHOLE = 0.85           # a body this much of the whole part is already shown
+# From the front, right and above: the usual "iso" corner view.
+_DIRECTION = (1 / math.sqrt(3), -1 / math.sqrt(3), 1 / math.sqrt(3))
+
+
+def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
+    """Each picture pair: a title, which sides exist, and the one camera both
+    sides share."""
+    old = {b['key']: b for b in before['design']['bodies'] if b['box'] and b['visible']}
+    new = {b['key']: b for b in after['design']['bodies'] if b['box'] and b['visible']}
+    if not old and not new:
+        return []
+    whole = _union([b['box'] for b in list(old.values()) + list(new.values())])
+    pairs = [{'title': 'Whole part', 'sides': ['before', 'after'], 'camera': _camera(whole)}]
+    changed = [e for s in comparison['sections'] if s['id'] == 'bodies' for e in s['entries']]
+    for entry in changed:
+        key = entry['id'].removeprefix('body:')
+        sides = [side for side, bodies in (('before', old), ('after', new)) if key in bodies]
+        if not sides:
+            continue
+        box = _union([bodies[key]['box'] for bodies in (old, new) if key in bodies])
+        if _diagonal(box) >= _WHOLE * _diagonal(whole):
+            continue
+        # Shown from both versions even when the body is only in one: the
+        # empty place is the point.
+        pairs.append({'title': entry['title'], 'sides': ['before', 'after'],
+                      'camera': _camera(box)})
+        if len(pairs) > MAX_BODIES:
+            break
+    return pairs
+
+
+def _union(boxes: list[list[float]]) -> list[float]:
+    return ([min(b[k] for b in boxes) for k in range(3)]
+            + [max(b[k + 3] for b in boxes) for k in range(3)])
+
+
+def _diagonal(box: list[float]) -> float:
+    return math.dist(box[:3], box[3:])
+
+
+def _camera(box: list[float]) -> dict:
+    size = max(_diagonal(box), 0.1)
+    target = [(box[k] + box[k + 3]) / 2 for k in range(3)]
+    return {'target': target,
+            'eye': [target[k] + _DIRECTION[k] * size * 3 for k in range(3)],
+            'extent': size * 1.05}

@@ -1,0 +1,143 @@
+/* Colours are ToolGuru's, so the two add-ins look alike in Fusion. */
+:root {
+  --font: Verdana, Geneva, 'DejaVu Sans', sans-serif;
+  color-scheme: light;
+  --bg: #ffffff;
+  --text: #1e1f26;
+  --muted: #61636f;
+  --border: #adb0bd;
+  --line: #e3e4ea;
+  --surface: #f6f6fa;
+  --surface-border: #d0d2dc;
+  --control-bg: #eff0f5;
+  --field-bg: #ffffff;
+  --header-bg: #ffffff;
+  --stripe: #f7f7fb;
+  --row-hover: #eceafb;
+  --accent: #5b4bd6;
+  --accent-text: #ffffff;
+  --link: #5b4bd6;
+  --confirm-bg: #fff7e0;
+  --confirm-border: #d9a441;
+  --error-bg: #fde8e8;
+  --error-border: #e5a3a3;
+  --error-text: #aa1111;
+  --notice-bg: #eeecfb;
+  --notice-border: #c3bdf0;
+  --track: #e3e4ea;
+  --picture-bg: #ffffff;
+  --mark-text: #7a4f00;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #272c36;
+  --text: #e8ebee;
+  --muted: #9ea9b5;
+  --border: #586273;
+  --line: #3b4350;
+  --surface: #2f3541;
+  --surface-border: #485160;
+  --control-bg: #39414f;
+  --field-bg: #1f232c;
+  --header-bg: #272c36;
+  --stripe: #2b313c;
+  --row-hover: #383a55;
+  --accent: #a99bff;
+  --accent-text: #150f3d;
+  --link: #c0b6ff;
+  --confirm-bg: #453a1c;
+  --confirm-border: #9a7a2a;
+  --error-bg: #4a262b;
+  --error-border: #8f4a52;
+  --error-text: #ff9a9a;
+  --notice-bg: #2d2c4a;
+  --notice-border: #5b55a0;
+  --track: #3b4350;
+  --picture-bg: #ffffff;
+  --mark-text: #f0c36a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #272c36;
+    --text: #e8ebee;
+    --muted: #9ea9b5;
+    --border: #586273;
+    --line: #3b4350;
+    --surface: #2f3541;
+    --surface-border: #485160;
+    --control-bg: #39414f;
+    --field-bg: #1f232c;
+    --header-bg: #272c36;
+    --stripe: #2b313c;
+    --row-hover: #383a55;
+    --accent: #a99bff;
+    --accent-text: #150f3d;
+    --link: #c0b6ff;
+    --confirm-bg: #453a1c;
+    --confirm-border: #9a7a2a;
+    --error-bg: #4a262b;
+    --error-border: #8f4a52;
+    --error-text: #ff9a9a;
+    --notice-bg: #2d2c4a;
+    --notice-border: #5b55a0;
+    --track: #3b4350;
+    --mark-text: #f0c36a;
+  }
+}
+
+html { background: var(--bg); }
+body { margin: 0; font: 12.5px/1.45 var(--font); font-variant-numeric: tabular-nums; color: var(--text); background: var(--bg); }
+.app { padding: 0 14px 20px; }
+header {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px; padding: 10px 0 8px; margin-bottom: 10px;
+  background: var(--bg); border-bottom: 2px solid var(--accent);
+}
+h1 { font-size: 16px; margin: 0; }
+h2 { font-size: 14px; margin: 20px 0 6px; }
+h3 { font-size: 12.5px; margin: 0; }
+p { margin: 0 0 8px; }
+.muted { color: var(--muted); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+header .actions { margin: 0; }
+button { font: inherit; padding: 5px 11px; border: 1px solid var(--border); border-radius: 4px; background: var(--control-bg); color: var(--text); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+button.link { border: none; background: none; color: var(--link); padding: 2px 0; text-decoration: underline; }
+button.link.quiet { color: var(--muted); }
+.versions { max-height: 330px; overflow-y: auto; border: 1px solid var(--surface-border); border-radius: 4px; }
+.versions label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.versions label:last-child { border-bottom: none; }
+.versions label.chosen { background: var(--notice-bg); }
+.message { padding: 6px 10px; margin-bottom: 8px; border-radius: 4px; border: 1px solid; }
+.message.error { background: var(--error-bg); border-color: var(--error-border); }
+.message.notice { background: var(--notice-bg); border-color: var(--notice-border); }
+.message.warning { background: var(--confirm-bg); border-color: var(--confirm-border); }
+.tag { padding: 0 6px; border: 1px solid var(--notice-border); border-radius: 4px; background: var(--notice-bg); font-size: 11px; }
+.tag.removed { background: var(--error-bg); border-color: var(--error-border); }
+.entry { padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--surface-border); border-radius: 4px; background: var(--surface); }
+.entry-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.entry-head .marks { margin-left: auto; }
+.left-out > :not(:last-child), .entry.left-out h3 { opacity: 0.45; text-decoration: line-through; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th, td { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+tbody tr:last-child td { border-bottom: none; }
+th { color: var(--muted); font-size: 11.5px; }
+th.last { width: 32%; }
+td small { display: block; color: var(--muted); font-size: 11.5px; }
+.marks { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+textarea { flex: 1 1 100%; min-width: 180px; font: inherit; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--field-bg); color: var(--text); resize: vertical; }
+details { margin-top: 6px; color: var(--muted); }
+summary { cursor: pointer; }
+details p { margin: 4px 0 0; }
+.ways > div { padding: 9px 11px; margin-bottom: 8px; border: 1px solid var(--surface-border); border-radius: 4px; background: var(--surface); }
+.ways p { margin: 3px 0 0 21px; }
+.way { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.way input { margin: 0; accent-color: var(--accent); }
+.fields { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0 2px 21px; }
+.fields label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
+.fields input { font: inherit; padding: 4px 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--field-bg); color: var(--text); }
+.ways .versions { margin: 8px 0 2px 21px; }

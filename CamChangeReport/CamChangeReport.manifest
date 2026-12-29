@@ -1,0 +1,13 @@
+{
+    "autodeskProduct": "Fusion360",
+    "type": "addin",
+    "id": "aa4743ed-98b9-4374-a80d-3cbd31ce9fec",
+    "author": "CapitalCNC",
+    "description": {
+        "": "Compares two saved versions of a CAM program and writes a PDF of what changed."
+    },
+    "version": "0.1.0",
+    "runOnStartup": false,
+    "supportedOS": "windows",
+    "editEnabled": true
+}
