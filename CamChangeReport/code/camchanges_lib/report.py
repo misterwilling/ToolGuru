@@ -22,6 +22,9 @@ GENERAL = 'general'      # the id of the note about the whole job
 # gets in mm, `steps` how many are shown on each side, `cards` how many areas.
 _LEVELS = ({'cards': 24, 'size': 46, 'steps': 8, 'also': 4, 'names': 3},
            {'cards': 24, 'size': 40, 'steps': 8, 'also': 3, 'names': 1},
+           {'cards': 24, 'size': 37, 'steps': 8, 'also': 2, 'names': 2},
+           {'cards': 24, 'size': 33, 'steps': 8, 'also': 2, 'names': 2},
+           {'cards': 24, 'size': 31, 'steps': 8, 'also': 2, 'names': 2},
            {'cards': 24, 'size': 35, 'steps': 8, 'also': 2, 'names': 0},
            {'cards': 20, 'size': 29, 'steps': 6, 'also': 2, 'names': 0},
            {'cards': 14, 'size': 26, 'steps': 5, 'also': 1, 'names': 0},
@@ -96,7 +99,7 @@ td { padding: 1.5pt 6pt 1.5pt 4pt; border-bottom: .5pt solid #cfd3d9; vertical-a
 .map { position: relative; width: 78mm; aspect-ratio: 4 / 3; border: .75pt solid #8b919b; flex: none; overflow: hidden; }
 .map img { width: 100%; height: 100%; display: block; } .map p { position: absolute; left: 0; top: 0; background: var(--main); color: #fff; font-size: 8pt; font-weight: bold; padding: 1pt 5pt; } .map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cad { display: flex; gap: 8pt; --size: 60mm; break-inside: avoid; margin: 6pt 0 0; }
-.run { margin-top: 7pt; font-size: 8.5pt; line-height: 1.7; break-inside: avoid; } .run .number, .watch .number { min-width: 11pt; height: 11pt; line-height: 11pt; font-size: 7pt; }
+.cutter { white-space: nowrap; } .run { margin-top: 2pt; font-size: 8.5pt; line-height: 1.7; break-inside: avoid; } .run .number, .watch .number { min-width: 11pt; height: 11pt; line-height: 11pt; font-size: 7pt; }
 .tools td { padding: 2.2pt 6pt 2.5pt 4pt; } .tools tr:nth-child(even) td { background: #f3f6f9; }
 .tools .number { min-width: 11pt; height: 11pt; line-height: 11pt; font-size: 7pt; } .tools span.use { white-space: nowrap; margin-right: 5pt; }
 .last { break-inside: avoid; }
@@ -211,6 +214,10 @@ def _cutters(steps: list[dict]) -> list[str]:
     return list(dict.fromkeys(s['tool'] for s in steps))
 
 
+def _names(steps: list[dict]) -> str:
+    return ' + '.join(f'<span class="cutter">{escape(c)}</span>' for c in _cutters(steps))
+
+
 def _count(steps: list[dict]) -> int:
     return sum(s['times'] for s in steps)
 
@@ -232,8 +239,8 @@ def _table(areas: list[dict]) -> str:
         old, new = _count(a['before']), _count(a['now'])
         rows += (
             f'<tr class="{a["group"]}"><td><span class="number">{a["number"]}</span></td><td><b>{escape(a["title"])}</b>{_tag(a)}</td>'
-            f'<td>{escape(" + ".join(_cutters(a["before"]))) or "<span class=quiet>no separate step</span>"}</td>'
-            f'<td><b>{escape(" + ".join(_cutters(a["now"]))) or "not cut now"}</b></td>'
+            f'<td>{_names(a["before"]) or "<span class=quiet>no separate step</span>"}</td>'
+            f'<td><b>{_names(a["now"]) or "not cut now"}</b></td>'
             f'<td style="white-space:nowrap">{old if old == new else f"{old} → <b>{new}</b>"}</td>'
             f'<td><div class="times"><span>{time(a, "before", "timeBefore")}</span><b>{time(a, "now", "timeNow")}</b></div>'
             f'{bar(a["timeBefore"], "before")}{bar(a["timeNow"], "now")}</td></tr>')
@@ -269,8 +276,9 @@ def _order(summary: dict, areas: list[dict]) -> str:
     if not lines or sum(len(o['areas']) for o in summary['order']) > _MOST_ROWS * 2:
         return ''
     same = any('' in o['areas'] for o in summary['order'])
-    return (f'<p class="run"><b>Order the program runs now</b> by area{", · is unchanged work" if same else ""}. Operations of one area in a row have one number. '
-            f'{"; ".join(lines)}</p>')
+    more = 'by area; operations in a row in one area have one number' + (', · is unchanged work' if same else '')
+    return (f'<section class="last">{_band("Running order now", more)}'
+            + ''.join(f'<p class="run">{line}</p>' for line in lines) + '</section>')
 
 
 # --- Area by area -----------------------------------------------------------------
@@ -303,7 +311,7 @@ def _cards(areas: list[dict], pictures: dict[str, dict], summary: dict, caps: di
 
 
 def _intro(unit: str) -> str:
-    return ('<p class="small" style="margin:8pt 0 0">Each picture is one step, numbered in the order it runs. The steps under '
+    return ('<p class="small" style="margin:8pt 0 0">Each picture is one step, numbered in the order it runs; “2 ×” means two operations alike. The steps under '
             'Now replace the ones under Before. <em style="font-style:normal;font-weight:bold;background:#ffe9a8">Marked figures</em> '
             f'changed in a step that uses the same cutter as before. Lengths in {"inches" if unit == "in" else "mm"}, feeds in {unit}/min. Deep: maximum '
             'stepdown. Wide: optimal load. Stock: left on. Sides follow the axes of the model. '
