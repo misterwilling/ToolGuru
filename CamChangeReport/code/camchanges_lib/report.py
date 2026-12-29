@@ -16,9 +16,10 @@ MAX_PAGES = 4
 GENERAL = 'general'      # the id of the note about the whole job
 # How much goes in, from the usual to the shortest. A shorter one is used
 # when the printed report has more than MAX_PAGES pages.
-_LEVELS = ({'areas': 16, 'steps': 6, 'also': 4, 'tools': 20, 'pictures': 2},
-           {'areas': 12, 'steps': 5, 'also': 2, 'tools': 15, 'pictures': 1},
-           {'areas': 9, 'steps': 3, 'also': 1, 'tools': 10, 'pictures': 1})
+_LEVELS = ({'areas': 16, 'steps': 6, 'also': 4, 'names': 4, 'tools': 20, 'pictures': 2},
+           {'areas': 13, 'steps': 5, 'also': 2, 'names': 2, 'tools': 12, 'pictures': 1},
+           {'areas': 13, 'steps': 5, 'also': 1, 'names': 1, 'tools': 0, 'pictures': 1},
+           {'areas': 9, 'steps': 3, 'also': 0, 'names': 0, 'tools': 0, 'pictures': 0})
 LEVELS = len(_LEVELS)
 _TAGS = {'new': 'New', 'replaced': 'Replaced', 'changed': 'Edited', 'gone': 'Gone'}
 
@@ -173,9 +174,9 @@ def _areas(areas: list[dict], notes: dict[str, dict], summary: dict, caps: dict)
 
 
 def _area(area: dict, notes: dict[str, dict], caps: dict) -> str:
-    names = ', '.join(f'“{n}”' for n in area['names'][:4])
-    if len(area['names']) > 4:
-        names += f' {_more(len(area["names"]) - 4, "", "").strip()}'
+    names = ', '.join(f'“{n}”' for n in area['names'][:caps['names']])
+    if names and len(area['names']) > caps['names']:
+        names += f' {_more(len(area["names"]) - caps["names"], "", "").strip()}'
     likely = '' if area['sure'] else ' <span class="quiet">(likely)</span>'
     time = ''
     if area['timeNow'] is not None and area['timeBefore'] is not None:
@@ -183,21 +184,22 @@ def _area(area: dict, notes: dict[str, dict], caps: dict) -> str:
     elif area['timeNow'] is not None and not area['before']:
         time = f'<br>Cutting time {minutes(area["timeNow"])}'
     also = area['also'][:caps['also']]
-    if len(area['also']) > len(also):
+    if also and len(area['also']) > len(also):
         also.append(_more(len(area['also']) - len(also), 'edit', 'edits'))
     under = f'<tr><td class="under" colspan="3">Also: {escape("; ".join(also))}.</td></tr>' if also else ''
     reason = _text(notes, area['id'])
     if reason:
         under += f'<tr><td colspan="3"><div class="why"><b>Why:</b> {escape(reason)}</div></td></tr>'
     return (f'<tbody><tr><td><span class="tag {area["status"]}">{_TAGS[area["status"]]}</span>{likely}<br>'
-            f'<b>{escape(area["title"])}</b><div class="under">{escape(names)}{time}</div></td>'
+            f'<b>{escape(area["title"])}</b><div class="under">{escape(names)}{time if names else time.removeprefix("<br>")}</div></td>'
             f'<td>{_steps(area["before"], caps["steps"], "not there before")}</td>'
             f'<td class="now">{_steps(area["now"], caps["steps"], "no operation found")}</td></tr>{under}</tbody>')
 
 
 def _tools(summary: dict, areas: list[dict], caps: dict) -> str:
     found, shown = summary['tools'], {a['title'] for a in areas}
-    rows = [r for r in found['now'] if r['status'] != 'kept' or r['note']]
+    rows = [r for r in found['now'] if (r['status'] != 'kept' or r['note'])
+            and (not r['used'] or shown & set(r['used']))]
     if not rows and not found['gone']:
         return ''
     body = ''
@@ -207,9 +209,9 @@ def _tools(summary: dict, areas: list[dict], caps: dict) -> str:
         note = f'{state}: {row["note"]}' if row['note'] else state
         body += (f'<tr><td><b>{escape(row["number"])}</b> {escape(row["cutter"])}</td>'
                  f'<td>{escape(row["holder"])}</td><td>{escape(used)}</td><td>{escape(note)}</td></tr>')
-    rest = [r['number'] for r in rows[caps['tools']:]]
-    text = f'<p class="under">Also new or changed: {escape(", ".join(rest))}.</p>' if rest else ''
-    same = len(found['now']) - len(rows)
+    rest = [f'{r["number"]} {r["cutter"]}' for r in rows[caps['tools']:]]
+    text = f'<p class="under"><b>{"Also new" if body else "New"} or changed:</b> {escape(", ".join(rest))}.</p>' if rest else ''
+    same = sum(r['status'] == 'kept' and not r['note'] for r in found['now'])
     if same:
         text += f'<p class="under">{same} other tool{" is" if same == 1 else "s are"} as before.</p>'
     if found['gone']:
@@ -239,6 +241,10 @@ def _cad(summary: dict) -> str:
     return f'<h2>CAD</h2>{_bullets(lines)}'
 
 
+def _caption(title: str) -> str:
+    return title if title == 'Whole part' else f'Changed CAD body “{title}”'
+
+
 def _pictures(pictures: list[dict]) -> str:
     blocks = ''
     for pair in pictures:
@@ -248,7 +254,7 @@ def _pictures(pictures: list[dict]) -> str:
             if path and Path(path).exists():
                 data = base64.b64encode(Path(path).read_bytes()).decode('ascii')
                 figures += (f'<figure><img alt="{label}" src="data:image/png;base64,{data}">'
-                            f'<figcaption>{escape(pair["title"])}, {label}</figcaption></figure>')
+                            f'<figcaption>{escape(_caption(pair["title"]))}, {label}</figcaption></figure>')
             else:
                 figures += f'<figure><figcaption>{escape(pair["title"])}, {label}: no picture</figcaption></figure>'
         blocks += f'<div class="pictures">{figures}</div>'

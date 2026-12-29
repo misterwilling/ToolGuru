@@ -304,7 +304,7 @@ def an_area(**more):
     return {'id': 'area:rough:1', 'title': 'Roughing', 'kind': 'rough', 'status': 'changed',
             'sure': True, 'before': [step], 'now': [{**step, 'figures': 'F80'}], 'also': [],
             'edits': 1, 'names': ['Rough <1>'], 'timeBefore': 60, 'timeNow': 90,
-            'facts': {w: {'cutters': [], 'sizes': {}, 'methods': [], 'steps': 1, 'drillSpeed': None,
+            'facts': {w: {'cutters': [], 'numbered': [], 'sizes': {}, 'methods': [], 'steps': 1, 'drillSpeed': None,
                           'setups': []} for w in ('before', 'now')}, **more}
 
 

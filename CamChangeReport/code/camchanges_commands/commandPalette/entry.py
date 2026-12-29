@@ -205,6 +205,9 @@ def _on_make_report(args: adsk.core.CustomEventArgs) -> None:
         if printed:
             os.startfile(target)
             state.notice = f'Saved {target.name}.'
+            if pdf.pages(target) > report.MAX_PAGES:
+                state.notice += (f' It is longer than {report.MAX_PAGES} pages: leave areas out or '
+                                 'shorten the reasons to bring it down.')
         else:
             os.startfile(page)
             state.error = ('The PDF could not be made. The report was opened as a web page '

@@ -104,8 +104,9 @@ def test_one_edit_is_one_line_and_not_a_trend():
 
 
 def test_the_same_program_has_no_areas():
-    same = [op(1, 'Rough', 'adaptive', 1), op(2, 'Drill', 'drill', 3, [HOLE])]
-    assert summed(same, same)['areas'] == []
+    same = [op(1, 'Rough', 'adaptive', 1, stockToLeave=-0.01), op(2, '4mm drill', 'drill', 3, [HOLE])]
+    result = summed(same, same)
+    assert (result['areas'], result['check']) == ([], [])   # odd, but as it was
 
 
 def test_work_that_nothing_replaces_is_named():
@@ -158,7 +159,7 @@ def test_a_long_program_is_cut_short_openly_and_never_a_reason():
     assert len(comparison['summary']['areas']) == 40
     least = comparison['summary']['areas'][0]
     page = report.build(comparison, {least['id']: {'text': 'broke'}}, [], report.LEVELS - 1)
-    assert page.count('class="tag replaced"') == 9
+    assert page.count('class="tag replaced"') == 9   # the cap of the shortest report
     assert '<b>Why:</b> broke' in page and 'Also changed, without room here:' in page
 
 

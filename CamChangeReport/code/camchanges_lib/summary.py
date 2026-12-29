@@ -30,7 +30,7 @@ _DONE = {'Drill': 'drilled', 'Contour': 'milled', 'Circular': 'milled', 'Bore': 
 _SPEED_CHANGE = 0.1    # a tenth: smaller steps in speed are not worth a sentence
 _SIZE_IN_NAME = re.compile(r'(?<![\d.])(\d+(?:\.\d+)?|\.\d+)\s*mm\b', re.IGNORECASE)
 # Settings that the steps do not show and a programmer still has to know.
-_ALSO = ('tolerance', 'compensationType', 'numberOfFinishingStepovers', 'chamferWidth')
+_ALSO = ('tolerance', 'numberOfFinishingStepovers', 'chamferWidth')
 
 
 class _Side:
@@ -295,9 +295,9 @@ def _also(lines: list[dict], before: list[dict], after: list[dict], side: _Side,
     groups: dict[str, list[str]] = {}
     for line in shown:
         if 'different ones or in a different place' in line['after']:
-            text = f"{line['label']}: other geometry picked"
+            text = f"{_lower(line['label'])}: other geometry picked"
         else:
-            text = f"{line['label']} {line['before']} → {line['after']}"
+            text = f"{_lower(line['label'])} {line['before']} → {line['after']}"
         groups.setdefault(text, []).append(line['op'])
     several = len(after) > 1
     for text, names in groups.items():
@@ -321,6 +321,8 @@ def _facts(before: list[dict], after: list[dict], side: _Side) -> dict:
                   and 'reamer' not in (r['tool'].get('type') or '')
                   for v in [side.number(r['op'], 'tool_surfaceSpeed')] if v}
         return {
+            'numbered': list(dict.fromkeys(
+                f'{number(r["tool"])} {cutter(r["tool"])}'.strip() for r in records)),
             'cutters': list(dict.fromkeys(cutter(r['tool']) for r in records)),
             'sizes': {cutter(r['tool']): diameter(r['tool']) or 0 for r in records},
             'methods': list(dict.fromkeys(_method(r).split(',')[0] for r in records)),
@@ -416,11 +418,13 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict],
                              f"{line['before']} to {line['after']}.")
     below: dict[str, list[str]] = {}
     for r in new:
-        op = r['op']
+        op, was = r['op'], old.get(r['partner'] or '')
         if (op['settings'].get('useStockToLeave') or {}).get('v') is not True:
             continue
         for name, word in (('stockToLeave', 'radial'), ('verticalStockToLeave', 'axial')):
             value = side.number(op, name)
+            if was and side.number(was['op'], name) == value:
+                continue   # as it was, so nothing to warn the programmer of
             if value is not None and value < -1e-6:
                 below.setdefault(f'{side.cm(value)} {word}', []).append(op['name'])
     if below:
@@ -430,6 +434,9 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict],
     for r in new:
         sizes = _SIZE_IN_NAME.findall(r['op']['name'])
         actual = diameter(r['tool'])
+        was = old.get(r['partner'] or '')
+        if was and was['op']['name'] == r['op']['name'] and _same_cutter(was['tool'], r['tool']):
+            continue
         if (r['role'] == 'hole' and not r.get('spot') and len(sizes) == 1 and actual
                 and abs(float(sizes[0]) - actual) > 0.011):
             found.append(f"“{r['op']['name']}” uses a {values.number_text(actual, 3)} mm "
@@ -511,10 +518,15 @@ def _cad(before: dict, after: dict, comparison: dict) -> dict:
     return {
         'known': part is not None, 'part': [e['title'] for e in inside],
         'other': list(dict.fromkeys(e['title'] for e in outside)),
-        'dimensions': [{'label': d['label'], 'before': d['before'], 'after': d['after']}
+        'dimensions': [{'label': d['label'], 'before': _short(d['before']), 'after': _short(d['after'])}
                        for d in dimensions],
         'features': dict(Counter(e['kind'] for e in features)), 'reshaped': len(moved),
     }
+
+
+def _short(text: str) -> str:
+    """Fusion gives the digits that were typed: '-0.1771654 in'."""
+    return re.sub(r'(?<![\w.])-?\d+\.\d+', lambda m: values.number_text(float(m[0])).replace('-', '−'), text)
 
 
 # --- Sentences ----------------------------------------------------------------------
@@ -557,7 +569,10 @@ def headlines(summary: dict, hidden: set[str] = frozenset()) -> list[tuple[str, 
 
 def _setup_points(lines: list[dict]) -> list[tuple[str, str]]:
     parts = []
+    flipped = any('flip' in line['key'].lower() for line in lines)
     for line in lines:
+        if line['key'] == 'orientation' and flipped:
+            continue   # the flip already says so
         if line['key'] == 'machine':
             parts.append(f'machine set to {line["after"]}' if line['before'] == 'none'
                          else f'machine {line["before"]} → {line["after"]}')
@@ -628,7 +643,7 @@ def _hole_points(shown: list[dict], unit: str) -> list[tuple[str, str]]:
                and 'Spot' not in a['facts']['before']['methods']]
     sentences = []
     if len(spotted) > 1:
-        sentences.append(f'{len(spotted)} holes are now spotted first.')
+        sentences.append(f'{len(spotted)} hole sizes are now spotted first.')
     for area in holes:
         was = [m for m in area['facts']['before']['methods'] if m != 'Spot']
         now = [m for m in area['facts']['now']['methods'] if m != 'Spot']
@@ -650,7 +665,7 @@ def _hole_points(shown: list[dict], unit: str) -> list[tuple[str, str]]:
 def _edge_points(shown: list[dict]) -> list[tuple[str, str]]:
     points = []
     for area in shown:
-        was, now = area['facts']['before']['cutters'], area['facts']['now']['cutters']
+        was, now = area['facts']['before']['numbered'], area['facts']['now']['numbered']
         if area['kind'] == 'edge' and area['status'] == 'replaced' and set(was) != set(now):
             points.append(('Edges', f'Chamfers and deburring now use {_listed(now)} (was {_listed(was)}).'))
     return points
