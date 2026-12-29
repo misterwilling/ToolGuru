@@ -16,9 +16,8 @@ from __future__ import annotations
 
 import math
 
-from camchanges_lib import matching, tools, values
+from camchanges_lib import matching, summary, tools, values
 
-_REPEATED = 3          # the same edit on this many operations is worth saying once
 _TOOLPATH_SMALL = 0.005   # half a percent: recalculation noise, not a change
 
 
@@ -29,16 +28,18 @@ def compare(before: dict, after: dict) -> dict:
     sections = setups + [s for s in (
         _tools_section(context), _dimensions(context), _features(context),
         _bodies(context), _parts(context)) if s['entries']]
-    return {
+    comparison = {
         'job': after['file']['name'],
         'before': before['file'],
         'base': before['content'],
         'after': after['file'],
         'warnings': _warnings(context),
-        'repeated': _repeated(setups),
         'sections': [s for s in sections if s['entries']],
         'counts': _counts(sections),
     }
+    comparison['summary'] = summary.build(before, after, comparison, unit, context.angle,
+                                          context.setup_pairs, context.op_pairs)
+    return comparison
 
 
 class _Context:
@@ -50,6 +51,8 @@ class _Context:
         self.angle = self.angle_after or self.angle_before
         self.tool_pairs: dict[tuple[str, str], list[str]] = {}
         self.matched_by_name: list[str] = []
+        self.setup_pairs: list[tuple[int, int]] = []
+        self.op_pairs: list[tuple[str, str]] = []
 
     def tool(self, side: dict, operation: dict) -> dict | None:
         return side['tools'].get(operation.get('tool') or '')
@@ -158,10 +161,14 @@ def _setups(context: _Context) -> list[dict]:
     setup_pairs = matching.pair_up(
         old, new, [lambda s: s['id'], lambda s: s['name']],
         lambda a, b: True)
+    if not setup_pairs and len(old) == len(new):   # rebuilt: by their order
+        setup_pairs = [(i, i, 2) for i in range(len(new))]
     partner = {j: i for i, j, _ in setup_pairs}
     old_ops = [{**op, 'setup': i} for i, s in enumerate(old) for op in s['operations']]
     new_ops = [{**op, 'setup': j} for j, s in enumerate(new) for op in s['operations']]
     op_pairs = _pair_operations(context, old_ops, new_ops)
+    context.setup_pairs = [(i, j) for i, j, _ in setup_pairs]
+    context.op_pairs = [(old_ops[i]['id'], new_ops[j]['id']) for i, j, _ in op_pairs]
     setup_moves = _moves([(i, j) for i, j, _ in setup_pairs])
     op_moves = _moves([(i, j) for i, j, _ in op_pairs])
 
@@ -537,26 +544,6 @@ def _parts(context: _Context) -> dict:
 
 
 # --- Overview ---------------------------------------------------------------------
-
-def _repeated(setups: list[dict]) -> list[dict]:
-    """The same edit made on several operations: the clearest sign of a habit
-    the programmer could pick up."""
-    groups: dict[tuple, dict] = {}
-    for section in setups:
-        for entry in section['entries']:
-            if not entry['id'].startswith('op:') or entry['kind'] != 'changed':
-                continue
-            for line in entry['changes']:
-                if line['key'] in ('name', 'notes', 'order', 'folder', 'setup'):
-                    continue
-                key = (line['key'], line['before'], line['after'])
-                group = groups.setdefault(key, {
-                    'id': 'repeat:' + '|'.join(key), 'label': line['label'],
-                    'before': line['before'], 'after': line['after'], 'operations': []})
-                group['operations'].append(entry['title'])
-    found = [g for g in groups.values() if len(g['operations']) >= _REPEATED]
-    return sorted(found, key=lambda g: len(g['operations']), reverse=True)
-
 
 def _counts(sections: list[dict]) -> dict:
     operations = [e for s in sections if s['kind'] == 'setup' for e in s['entries']

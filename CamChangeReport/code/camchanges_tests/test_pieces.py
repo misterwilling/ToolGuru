@@ -8,7 +8,7 @@ import pytest
 from camchanges_commands.commandPalette import actions
 from camchanges_commands.commandPalette.comparing import Comparing
 from camchanges_commands.commandPalette.state import State
-from camchanges_lib import matching, pdf, pictures, report, store, tools, values, versions, views
+from camchanges_lib import matching, pdf, pictures, read_cam, report, store, tools, values, versions, views
 from camchanges_lib.guarded import unversioned, words
 from camchanges_tests import fake_fusion as f
 from camchanges_tests.samples import adaptive, history, tool
@@ -159,7 +159,7 @@ def documents():
     old = f.Document(files[1], [f.setup(1, 'S', [adaptive(10, 'A')])],
                      bodies=[f.body('Body1', (0, 0, 0, 5, 5, 2))])
     now = f.Document(files[2], [f.setup(1, 'S', [adaptive(10, 'A', stepdown=0.25)])],
-                     bodies=[f.body('Body1', (0, 0, 0, 5, 5, 2))])
+                     bodies=[f.body('Body1', (0, 0, 0, 5, 5, 2), volume=11)])
     return old, now
 
 
@@ -199,7 +199,7 @@ def test_an_older_one_the_user_opened_is_used_and_left_open(home):
     app = make_app(old, now, f.Documents([now, old], {}), front=old)
     run = finish(app, {'kind': 'open'})
     assert old.root.isSketchFolderLightBulbOn is True
-    [entry] = [e for s in run.comparison['sections'] for e in s['entries']]
+    [entry] = [e for s in run.comparison['sections'] if s['kind'] == 'setup' for e in s['entries']]
     assert (entry['changes'][0]['before'], entry['changes'][0]['after']) == ('0.5 in', '0.25 in')
     assert old.closed_with is None and now.closed_with is None
 
@@ -279,6 +279,7 @@ def test_both_sides_share_one_camera_and_only_smaller_changed_bodies_get_their_o
     after = _side(plate=[0, 0, 0, 10, 10, 1], pin=[1, 1, 1, 2, 2, 4])
     comparison = {'sections': [{'id': 'bodies', 'entries': [
         {'id': 'body:pin', 'title': 'Pin'}, {'id': 'body:plate', 'title': 'Plate'}]}]}
+    comparison['summary'] = {'cad': {'part': ['Pin']}}
     plan = views.plan(before, after, comparison)
     assert [p['title'] for p in plan] == ['Whole part', 'Pin']
     assert plan[1]['camera']['target'] == [1.5, 1.5, 2.5]
@@ -287,36 +288,50 @@ def test_both_sides_share_one_camera_and_only_smaller_changed_bodies_get_their_o
 def test_the_whole_part_is_what_the_setups_machine_not_the_fixture():
     side = _side(pallet=[-50, -50, -50, 50, 50, 0], vise=[-5, -5, 0, 5, 5, 4])
     side['setups'] = [{'part': [0, 0, 4, 2, 2, 5]}]
-    comparison = {'sections': [{'id': 'bodies', 'entries': [{'id': 'body:vise', 'title': 'Vise'}]}]}
+    comparison = {'sections': [{'id': 'bodies', 'entries': [{'id': 'body:vise', 'title': 'Vise'}]}],
+                  'summary': {'cad': {'part': ['Part']}}}
     plan = views.plan(side, side, comparison)
     assert plan[0]['camera']['target'] == [1, 1, 4.5]
     assert [p['title'] for p in plan] == ['Whole part', 'Vise']
+    comparison['summary']['cad']['part'] = []   # the same part twice tells nothing
+    assert [p['title'] for p in views.plan(side, side, comparison)] == ['Vise']
 
 
 # --- notes, names, report -----------------------------------------------------------
 
-COMPARISON = {
-    'job': 'Bracket <A/B>', 'warnings': [], 'repeated': [],
-    'base': 'abc',
-    'before': {'id': 'x', 'label': 'Older version', 'saved_by': 'P', 'saved_on': ''},
-    'after': {'id': 'x', 'label': 'Your version', 'saved_by': 'M', 'saved_on': '', 'unsaved': True},
-    'counts': dict(operationsChanged=1, operationsFollowed=0, operationsAdded=0,
-                   operationsRemoved=0, tools=0, cad=0),
-    'sections': [{'id': 's', 'kind': 'setup', 'title': 'Op 10', 'entries': [{
-        'id': 'op:1', 'title': 'Rough', 'kind': 'changed', 'detail': 'T7',
-        'changes': [{'id': 'op:1/f', 'key': 'f', 'label': 'Feed', 'before': '100', 'after': '80'}],
-        'follows': []}]}],
-}
+def an_area(**more):
+    step = {'method': 'Rough', 'tool': '1/2 in bull', 'figures': 'F100', 'times': 1}
+    return {'id': 'area:rough:1', 'title': 'Roughing', 'kind': 'rough', 'status': 'changed',
+            'sure': True, 'before': [step], 'now': [{**step, 'figures': 'F80'}], 'also': [],
+            'edits': 1, 'names': ['Rough <1>'], 'timeBefore': 60, 'timeNow': 90,
+            'facts': {w: {'cutters': [], 'sizes': {}, 'methods': [], 'steps': 1, 'drillSpeed': None,
+                          'setups': []} for w in ('before', 'now')}, **more}
+
+
+def comparison_of(*areas, **more):
+    return {
+        'job': 'Bracket <A/B>', 'warnings': [], 'base': 'abc',
+        'before': {'id': 'x', 'label': 'Older version', 'saved_by': 'P', 'saved_on': ''},
+        'after': {'id': 'x', 'label': 'Your version', 'saved_by': 'M', 'saved_on': '', 'unsaved': True},
+        'summary': {
+            'unit': 'in', 'facts': dict(operations=[1, 1], tools=[1, 1], setups=[1, 1], time=[60, 90]),
+            'setup': [], 'areas': list(areas), 'check': [], 'tools': {'now': [], 'gone': []},
+            'cad': dict(known=True, part=[], other=[], dimensions=[], features={}, reshaped=0),
+            'edits': 1, 'edited': 1, **more},
+    }
+
+
+COMPARISON = comparison_of(an_area())
 
 
 def test_notes_are_kept_for_the_next_time(home):
     first = State()
     actions.show_comparison(first, COMPARISON, [])
-    actions.set_note(first, 'op:1/f', ' chatter ')
+    actions.set_note(first, 'area:rough:1', ' chatter ')
     again = State()
     actions.show_comparison(again, COMPARISON, [])
-    assert again.notes == {'op:1/f': {'text': 'chatter'}}
-    actions.set_note(again, 'op:1/f', '')
+    assert again.notes == {'area:rough:1': {'text': 'chatter'}}
+    actions.set_note(again, 'area:rough:1', '')
     assert again.notes == {}
 
 
@@ -326,15 +341,16 @@ def test_report_name_is_one_windows_accepts():
 
 
 def test_report_escapes_names_and_carries_notes():
-    page = report.build(COMPARISON, {'op:1/f': {'text': 'a < b'}}, [])
+    page = report.build(COMPARISON, {'area:rough:1': {'text': 'a < b'}, 'general': {'text': 'x & y'}}, [])
     assert 'Bracket &lt;A/B&gt;' in page and '<A/B>' not in page
     assert '<b>Why:</b> a &lt; b' in page
-    assert 'Current version plus unsaved edits' in page
+    assert '“Rough &lt;1&gt;”' in page and '<b>From the shop:</b> x &amp; y' in page
+    assert 'M, plus unsaved edits' in page
 
 
-def test_leaving_out_the_only_edit_leaves_out_its_operation():
-    page = report.build(COMPARISON, {'op:1/f': {'hidden': True}}, [])
-    assert 'Rough' not in page
+def test_an_area_left_out_is_not_in_the_report():
+    page = report.build(COMPARISON, {'area:rough:1': {'hidden': True}}, [])
+    assert 'Rough' not in page.split('</style>')[1]
 
 
 def test_a_failed_browser_is_reported_not_raised(tmp_path):
@@ -361,7 +377,6 @@ def test_surface_speed_reads_as_a_speed():
 
 
 def test_a_height_setting_names_its_height():
-    from camchanges_lib import read_cam
     from camchanges_lib.guarded import Reader
     item = f.operation(1, 'A', [f.parameter('topHeight_offset', 'Offset', '1 in', 2.54, 1),
                                 f.parameter('tool_surfaceSpeed', 'Surface Speed',
@@ -379,8 +394,37 @@ def test_a_tip_diameter_fusion_fills_in_later_is_no_change():
                                  {**after, 'type': 'chamfer mill'})) == 1
 
 
-def test_copies_in_the_same_place_share_one_picture():
-    side = _side(Whole=[0, 0, 0, 10, 10, 10], One=[0, 0, 0, 1, 1, 1], Two=[0, 0, 0, 1, 1, 1])
-    entries = [{'id': 'body:One', 'title': 'One'}, {'id': 'body:Two', 'title': 'Two'}]
-    plan = views.plan(side, side, {'sections': [{'id': 'bodies', 'entries': entries}]})
-    assert [p['title'] for p in plan] == ['Whole part', 'One']
+def test_pages_are_counted_from_the_pdf(tmp_path):
+    target = tmp_path / 'a.pdf'
+    target.write_bytes(b'<</Type /Pages /Count 2>> <</Type /Page\n/Parent 1 0 R>> <</Type/Page>>')
+    assert pdf.pages(target) == 2
+
+
+# --- where an operation cuts, as Fusion tells it ---------------------------------------
+
+def _oriented(picked, flip=False, own=True):
+    held = {'overrideToolView': own, 'view_orientation_mode': 'axesZX',
+            'view_orientation_axisZ': picked, 'view_orientation_flipZ': flip}
+    values_ = {k: types.SimpleNamespace(value=types.SimpleNamespace(value=v)) for k, v in held.items()}
+    return types.SimpleNamespace(parameters=types.SimpleNamespace(itemByName=values_.get))
+
+
+def test_the_tool_comes_from_where_the_picked_face_looks():
+    normal = types.SimpleNamespace(x=0.0, y=-1.0, z=0.0)
+    face = f.Thing('adsk::fusion::BRepFace', pointOnFace=None,
+                   evaluator=types.SimpleNamespace(getNormalAtPoint=lambda p: (True, normal)))
+    assert read_cam._axis(_oriented([face])) == [0, -1, 0]
+    assert read_cam._axis(_oriented([face], flip=True)) == [0, 1, 0]
+    assert read_cam._axis(_oriented([])) == 'setup'
+    assert read_cam._axis(_oriented([face], own=False)) == 'setup'
+    # An edge does not say which of its two ways is up, so nothing is claimed.
+    assert read_cam._axis(_oriented([f.Thing('adsk::fusion::BRepEdge')])) is None
+
+
+def test_a_sketch_curve_is_placed_in_the_model_not_in_its_sketch():
+    points = [types.SimpleNamespace(x=x, y=7.0, z=z) for x, z in ((1, 2), (3, -4))]
+    evaluator = types.SimpleNamespace(getParameterExtents=lambda: (True, 0, 1),
+                                      getStrokes=lambda a, b, tolerance: (True, points))
+    curve = f.Thing('adsk::fusion::SketchArc', parentSketch=object(), boundingBox=f.box(0, 0, 0, 0, 0, 0),
+                    worldGeometry=types.SimpleNamespace(evaluator=evaluator))
+    assert read_cam._place(curve)['box'] == [1, 7, -4, 3, 7, 2]

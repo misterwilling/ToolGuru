@@ -1,0 +1,656 @@
+"""The short account of a comparison that the report and the palette show.
+
+`build` turns both versions into areas of the part with the steps that cut
+them before and now. `headlines` puts the main points in sentences; it is
+run again when an area is left out, so no sentence tells of one that is.
+
+Pure Python. Only says what the two versions show: a reason is always the
+note somebody typed.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from collections.abc import Callable
+from fractions import Fraction
+
+from camchanges_lib import areas, tools, values
+
+_METHODS = {
+    'adaptive': 'Rough', 'adaptive2d': 'Rough', 'contour2d': 'Contour', 'flat': 'Flat',
+    'horizontal': 'Flat', 'flow2': 'Flow', 'flow': 'Flow', 'ramp': 'Ramp', 'blend': 'Blend',
+    'bore': 'Bore', 'circular': 'Circular', 'thread': 'Thread mill', 'chamfer2d': 'Chamfer',
+}
+_SHAPES = {'flat end mill': 'flat', 'bull nose end mill': 'bull', 'ball end mill': 'ball'}
+_DONE = {'Drill': 'drilled', 'Contour': 'milled', 'Circular': 'milled', 'Bore': 'bored',
+         'Ream': 'reamed', 'Tap': 'tapped', 'Thread mill': 'thread milled',
+         'Countersink': 'countersunk'}
+_SPEED_CHANGE = 0.1    # a tenth: smaller steps in speed are not worth a sentence
+_SIZE_IN_NAME = re.compile(r'(?<![\d.])(\d+(?:\.\d+)?|\.\d+)\s*mm\b', re.IGNORECASE)
+# Settings that the steps do not show and a programmer still has to know.
+_ALSO = ('tolerance', 'compensationType', 'numberOfFinishingStepovers', 'chamferWidth')
+
+
+class _Side:
+    """Shows the values of one version in the document's unit."""
+    def __init__(self, unit: str, angle: float | None) -> None:
+        self.unit = unit if unit in ('in', 'mm') else 'mm'
+        self.angle = angle
+
+    def number(self, op: dict, name: str) -> float | None:
+        setting = op['settings'].get(name) or {}
+        value = setting.get('v')
+        if not setting.get('s') or isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return value
+
+    def length(self, op: dict, name: str) -> str:
+        value = self.number(op, name)
+        return '' if value is None else self.cm(value)
+
+    def cm(self, value: float) -> str:
+        """Without the unit, which the report names once."""
+        text = values.length_text(value, self.unit, 4 if self.unit == 'in' else 3)
+        return text.rsplit(' ', 1)[0].replace('-', '−')
+
+    def feed(self, op: dict, name: str) -> str:
+        value = self.number(op, name)
+        return '' if value is None else self.per_minute(value)
+
+    def per_minute(self, value: float) -> str:
+        per_minute = value / (25.4 if self.unit == 'in' else 1)
+        return f'{per_minute:.1f}' if per_minute < 10 else f'{per_minute:.0f}'
+
+
+def diameter(tool: dict) -> float | None:
+    """In mm."""
+    value = (tool.get('geometry') or {}).get('DC')
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value * (25.4 if tool.get('unit') == 'inches' else 1)
+
+
+def size_text(value: float, unit: str) -> str:
+    """'1/4 in' where the inch size is a usual fraction, else '0.02 in', '4 mm'."""
+    if unit != 'inches':
+        return f'{values.number_text(value, 3)} mm'
+    fraction = Fraction(value).limit_denominator(64)
+    if fraction.denominator in (2, 4, 8, 16, 32, 64) and abs(float(fraction) - value) < 2e-4:
+        whole, rest = divmod(fraction.numerator, fraction.denominator)
+        return f'{f"{whole}-" if whole else ""}{rest}/{fraction.denominator} in'
+    return f'{values.number_text(value, 4)} in'
+
+
+def cutter(tool: dict) -> str:
+    """'1/2 in bull R0.03'"""
+    if not tool:
+        return 'no tool'
+    geometry, unit = tool.get('geometry') or {}, tool.get('unit') or ''
+    kind = tool.get('type') or 'tool'
+    size = geometry.get('DC')
+    text = f'{size_text(size, unit)} ' if isinstance(size, (int, float)) else ''
+    text += _SHAPES.get(kind, kind)
+    radius = geometry.get('RE')
+    if kind == 'bull nose end mill' and radius:
+        text += f' R{values.number_text(radius, 3)}'
+    return text
+
+
+def number(tool: dict) -> str:
+    found = (tool.get('post-process') or {}).get('number')
+    return '' if found is None else f'T{found}'
+
+
+def _same_cutter(a: dict, b: dict) -> bool:
+    """The same kind and size, whatever its number, holder or presets."""
+    x, y = diameter(a), diameter(b)
+    ra, rb = ((t.get('geometry') or {}).get('RE') or 0 for t in (a, b))
+    return (a.get('type') == b.get('type') and x is not None and y is not None
+            and math.isclose(x, y, abs_tol=2e-3)
+            and math.isclose(ra * (25.4 if a.get('unit') == 'inches' else 1),
+                             rb * (25.4 if b.get('unit') == 'inches' else 1), abs_tol=2e-3))
+
+
+# --- Steps ------------------------------------------------------------------------
+
+def _method(record: dict) -> str:
+    op, tool = record['op'], record['tool']
+    strategy = op['strategy']
+    if strategy == 'drill':
+        if record.get('spot'):
+            return 'Spot'
+        kind = tool.get('type') or ''
+        if areas.pointed(tool):
+            return 'Countersink'
+        if 'reamer' in kind:
+            return 'Ream'
+        if 'tap' in kind:
+            return 'Tap'
+        cycle = (op['settings'].get('cycleType') or {}).get('v')
+        return {'deep-drilling': 'Drill, full-retract pecks',
+                'chip-breaking': 'Drill, chip breaking'}.get(cycle, 'Drill')
+    if record['role'] == 'edge' and areas.pointed(tool):
+        return 'Chamfer'
+    return _METHODS.get(strategy) or re.sub(r'[\d_]+', ' ', strategy).strip().capitalize()
+
+
+def _figures(record: dict, side: _Side) -> list[str]:
+    """The few numbers that say how it cuts."""
+    op, found = record['op'], []
+    if op['strategy'] != 'drill':
+        depth = side.length(op, 'maximumStepdown')
+        if depth:
+            found.append(f'{depth} deep')
+        load = side.length(op, 'optimalLoad')
+        if load:
+            found.append(f'{load} wide')
+        over = side.length(op, 'stepover') or side.length(op, 'finishingStepover')
+        if over:
+            found.append(f'{over} stepover')
+    speed = side.number(op, 'tool_spindleSpeed')
+    feed = side.feed(op, 'tool_feedPlunge' if op['strategy'] == 'drill' else 'tool_feedCutting')
+    rates = ' '.join(p for p in (f'S{speed:.0f}' if speed else '', f'F{feed}' if feed else '') if p)
+    if rates:
+        found.append(rates)
+    stock = _stock(op, side)
+    return found + ([stock] if stock else [])
+
+
+def _stock(op: dict, side: _Side) -> str:
+    if (op['settings'].get('useStockToLeave') or {}).get('v') is not True:
+        return ''
+    radial = side.number(op, 'stockToLeave') or 0
+    axial = side.number(op, 'verticalStockToLeave') or 0
+    if abs(radial) < 1e-6 and abs(axial) < 1e-6:
+        return ''
+    if math.isclose(radial, axial, abs_tol=1e-6):
+        return f'stock {side.cm(radial)}'
+    parts = [f'{side.cm(v)} {name}' for v, name in ((radial, 'radial'), (axial, 'axial'))
+             if abs(v) >= 1e-6]
+    return 'stock ' + ', '.join(parts)
+
+
+def _span(numbers: list[float], text: Callable[[float], str]) -> str:
+    ends = list(dict.fromkeys(text(v) for v in (min(numbers), max(numbers)))) if numbers else []
+    return ' to '.join(ends)
+
+
+def _edge_steps(records: list[dict], side: _Side) -> list[dict]:
+    """Edge breaks are many and alike: one line per method and cutter."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for record in records:
+        groups.setdefault((_method(record), cutter(record['tool'])), []).append(record)
+    found = []
+    for (method, tool), members in groups.items():
+        speeds = [v for r in members if (v := side.number(r['op'], 'tool_spindleSpeed'))]
+        feeds = [v for r in members if (v := side.number(
+            r['op'], 'tool_feedPlunge' if r['op']['strategy'] == 'drill' else 'tool_feedCutting'))]
+        figures = [f'S{_span(speeds, lambda v: f"{v:.0f}")}' if speeds else '',
+                   f'F{_span(feeds, side.per_minute)}' if feeds else '']
+        found.append({'method': method, 'tool': tool, 'times': len(members),
+                      'figures': ' · '.join(p for p in figures if p)})
+    return found
+
+
+def _steps(records: list[dict], side: _Side) -> list[dict]:
+    """What cuts the area, in order. The same step done again is counted."""
+    if records and records[0]['role'] == 'edge':
+        return _edge_steps(records, side)
+    found: list[dict] = []
+    for record in records:
+        step = {'method': _method(record), 'tool': cutter(record['tool']),
+                'figures': ' · '.join(_figures(record, side)), 'times': 1}
+        for other in found:
+            if all(other[k] == step[k] for k in ('method', 'tool', 'figures')):
+                other['times'] += 1
+                break
+        else:
+            found.append(step)
+    return found
+
+
+def _recipe(records: list[dict]) -> Counter:
+    return Counter((_method(r), cutter(r['tool'])) for r in records)
+
+
+# --- Areas ------------------------------------------------------------------------
+
+def _title(group: dict) -> str:
+    records = group['before'] + group['after']
+    kind = group['kind']
+    if kind == 'edge':
+        return 'Chamfers and deburring'
+    if kind == 'outside':
+        return 'Outside profile'
+    if kind in ('rough', 'flat', 'wall', 'surface', 'hole', 'point') and not records[0]['place']:
+        name = {'rough': 'Roughing', 'flat': 'Flats', 'wall': 'Contours',
+                'surface': 'Surfaces'}.get(kind, 'Holes')
+        axis = records[0]['axis']
+        return f'{name} ({axis} side)' if group['several_sides'] and axis else name
+    if kind == 'hole':
+        sizes = Counter(size for r in records for size in set(_SIZE_IN_NAME.findall(r['op']['name'])))
+        if sizes and sizes.most_common(1)[0][1] * 2 >= len(records):
+            return f'{sizes.most_common(1)[0][0]} mm hole'
+    names = [areas.words(r['op']['name']) for r in records]
+    counts = Counter(word for found in names for word in found)
+    enough = max(2, len(records) / 2) if len(records) > 1 else 1
+    common = [w for w in max(names, key=lambda n: sum(counts[w] >= enough for w in n))
+              if counts[w] >= enough]
+    if not common:
+        return records[0]['op']['name']
+    # As it is written in the names: 'holes', although it is compared as 'hole'.
+    written = re.findall(r'[a-z]+', ' '.join(r['op']['name'] for r in records).lower())
+    text = ' '.join(next((w for w in written if w.startswith(c)), c) for c in common).capitalize()
+    return text if kind != 'hole' or 'hole' in common else f'{text} hole'
+
+
+def _names(records: list[dict]) -> list[str]:
+    return list(dict.fromkeys(r['op']['name'] for r in records))
+
+
+def _time(records: list[dict]) -> float | None:
+    times = [(r['op'].get('toolpath') or {}).get('time') for r in records]
+    return None if not times or None in times else sum(times)
+
+
+def _area(group: dict, side: _Side, edits: dict[str, dict]) -> dict | None:
+    before, after = group['before'], group['after']
+    changed = [edits[r['op']['id']] for r in after if r['partner'] and r['op']['id'] in edits]
+    lines = [{**line, 'op': e['title']} for e in changed for line in e['changes']]
+    if before and after and _recipe(before) == _recipe(after):
+        if not lines and len(before) == len(after) and all(r['partner'] for r in after):
+            return None
+        status = 'changed'
+    else:
+        status = 'new' if not before else 'gone' if not after else 'replaced'
+    steps = _steps(before, side), _steps(after, side)
+    first = (before or after)[0]
+    also = _also(lines, before, after, side, status)
+    if status == 'changed' and steps[0] == steps[1] and not also:
+        return None   # only details that do not change how it cuts
+    return {
+        'id': f"area:{group['kind']}:{'' if before else 'new:'}{first['op']['id']}",
+        'title': _title(group), 'kind': group['kind'], 'status': status,
+        'sure': group['sure'], 'before': steps[0], 'now': steps[1],
+        'also': also, 'edits': len(lines),
+        'names': _names(after) or _names(before),
+        'timeBefore': _time(before), 'timeNow': _time(after),
+        'facts': _facts(before, after, side),
+    }
+
+
+def _also(lines: list[dict], before: list[dict], after: list[dict], side: _Side,
+          status: str) -> list[str]:
+    """Edits the steps do not show, each told once however many operations have it."""
+    found: list[str] = []
+    sides = [list(dict.fromkeys(r['axis'] for r in records if r['axis'])) for records in (before, after)]
+    if before and after and set(sides[0]) != set(sides[1]) and all(sides):
+        found.append(f'Cut from the {" and ".join(sides[1])} side (was {" and ".join(sides[0])})')
+    if status == 'changed':
+        shown = [line for line in lines if not _in_steps(line['key'])]
+    else:
+        shown = [line for line in lines if line['key'] in _ALSO]
+    groups: dict[str, list[str]] = {}
+    for line in shown:
+        if 'different ones or in a different place' in line['after']:
+            text = f"{line['label']}: other geometry picked"
+        else:
+            text = f"{line['label']} {line['before']} → {line['after']}"
+        groups.setdefault(text, []).append(line['op'])
+    several = len(after) > 1
+    for text, names in groups.items():
+        found.append(f'{text} ({", ".join(names[:2])}{" and others" if len(names) > 2 else ""})'
+                     if several else text)
+    return found
+
+
+def _in_steps(key: str) -> bool:
+    return key in ('tool', 'preset', 'maximumStepdown', 'optimalLoad', 'stepover',
+                   'finishingStepover', 'tool_spindleSpeed', 'tool_surfaceSpeed',
+                   'tool_feedCutting', 'tool_feedPerTooth', 'stockToLeave',
+                   'verticalStockToLeave', 'useStockToLeave') or key.startswith('view_orientation')
+
+
+def _facts(before: list[dict], after: list[dict], side: _Side) -> dict:
+    """What the sentences are made of."""
+    def of(records: list[dict]) -> dict:
+        speeds = {round(v / 304.8 if side.unit == 'in' else v / 1000)
+                  for r in records if r['op']['strategy'] == 'drill' and not r.get('spot')
+                  and 'reamer' not in (r['tool'].get('type') or '')
+                  for v in [side.number(r['op'], 'tool_surfaceSpeed')] if v}
+        return {
+            'cutters': list(dict.fromkeys(cutter(r['tool']) for r in records)),
+            'sizes': {cutter(r['tool']): diameter(r['tool']) or 0 for r in records},
+            'methods': list(dict.fromkeys(_method(r).split(',')[0] for r in records)),
+            'steps': len(records), 'drillSpeed': max(speeds) if speeds else None,
+            'setups': list(dict.fromkeys(r['setup'] for r in records)),
+        }
+    return {'before': of(before), 'now': of(after)}
+
+
+# --- Everything ---------------------------------------------------------------------
+
+def build(before: dict, after: dict, comparison: dict, unit: str, angle: float | None,
+          setup_pairs: list[tuple[int, int]], op_pairs: list[tuple[str, str]]) -> dict:
+    side = _Side(unit, angle)
+    records = areas.number_operations(before, after, setup_pairs, op_pairs)
+    edits = {e['id'].removeprefix('op:'): e for s in comparison['sections'] if s['kind'] == 'setup'
+             for e in s['entries'] if e['kind'] == 'changed' and e['id'].startswith('op:')}
+    found = [area for area in (_area(g, side, edits) for g in areas.sort(records)) if area]
+    _tell_apart(found)
+    old, new = ([r for r in records if r['side'] == s] for s in ('before', 'after'))
+    return {
+        'unit': side.unit,
+        'facts': {
+            'operations': [len(old), len(new)],
+            'tools': [_tool_count(old), _tool_count(new)],
+            'setups': [len(before['setups']), len(after['setups'])],
+            'time': [_time(old), _time(new)],
+        },
+        'setup': _setup_lines(comparison, before, after, setup_pairs),
+        'areas': found,
+        'check': _check(records, side, edits, before, after),
+        'tools': _tools(old, new, found),
+        'cad': _cad(before, after, comparison),
+        'edits': sum(len(e['changes']) + len(e['follows']) for e in edits.values()),
+        'edited': len(edits),
+    }
+
+
+def _tool_count(records: list[dict]) -> int:
+    return len({(number(r['tool']), cutter(r['tool'])) for r in records if r['tool']})
+
+
+def _tell_apart(found: list[dict]) -> None:
+    counts = Counter(a['title'] for a in found)
+    for area in found:
+        if counts[area['title']] > 1:
+            area['title'] += f" ({area['names'][0]})"
+
+
+def _setup_lines(comparison: dict, before: dict, after: dict,
+                 pairs: list[tuple[int, int]]) -> list[dict]:
+    lines = []
+    for section in comparison['sections']:
+        for entry in section['entries'] if section['kind'] == 'setup' else []:
+            if entry['id'].startswith('op:') or entry['kind'] != 'changed':
+                continue
+            kept = entry['changes'] + [f for f in entry['follows']
+                                       if f['key'] in ('origin', 'orientation')]
+            lines += [{'setup': section['title'], 'label': line['label'], 'key': line['key'],
+                       'before': line['before'], 'after': line['after']} for line in kept]
+    kept_new, kept_old = {j for _, j in pairs}, {i for i, _ in pairs}
+    for snapshot, kept, texts in ((after, kept_new, ('not there', 'new')),
+                                  (before, kept_old, ('there', 'removed'))):
+        for n, setup in enumerate(snapshot['setups']):
+            if n not in kept:
+                count = len(setup['operations'])
+                what = f'{count} operation{"" if count == 1 else "s"}'
+                if (setup['settings'].get('job_stockMode') or {}).get('v') == 'previoussetup':
+                    what += ', starts from the stock the setup before it leaves'
+                lines.append({'setup': setup['name'], 'label': 'Setup', 'key': texts[1],
+                              'before': texts[0], 'after': f'{texts[1]}: {what}'})
+    return lines
+
+
+def _check(records: list[dict], side: _Side, edits: dict[str, dict],
+           before: dict, after: dict) -> list[str]:
+    """What could scrap a part when it is missed, so the report never cuts it short."""
+    found = []
+    old = {r['op']['id']: r for r in records if r['side'] == 'before'}
+    new = [r for r in records if r['side'] == 'after']
+    turned: dict[str, list[str]] = {}
+    for r in new:
+        was = old.get(r['partner'] or '')
+        if was and was['axis'] and r['axis'] and was['axis'] != r['axis']:
+            turned.setdefault(f"{was['axis']} → {r['axis']}", []).append(r['op']['name'])
+    for sides, names in turned.items():
+        found.append(f'Now cut from the other side ({sides}), whatever the name says: '
+                     f'{_quoted(names)}.')
+    for r in new:
+        for line in (edits.get(r['op']['id']) or {'changes': []})['changes']:
+            if line['key'] == 'compensationType':
+                found.append(f"“{r['op']['name']}”: cutter compensation changed from "
+                             f"{line['before']} to {line['after']}.")
+    below: dict[str, list[str]] = {}
+    for r in new:
+        op = r['op']
+        if (op['settings'].get('useStockToLeave') or {}).get('v') is not True:
+            continue
+        for name, word in (('stockToLeave', 'radial'), ('verticalStockToLeave', 'axial')):
+            value = side.number(op, name)
+            if value is not None and value < -1e-6:
+                below.setdefault(f'{side.cm(value)} {word}', []).append(op['name'])
+    if below:
+        found.append(f'Negative stock to leave ({side.unit}), so check the size and the picked geometry before copying it: '
+                     + '; '.join(f'{_quoted(names)} {text}' for text, names in below.items())
+                     + '.')
+    for r in new:
+        sizes = _SIZE_IN_NAME.findall(r['op']['name'])
+        actual = diameter(r['tool'])
+        if (r['role'] == 'hole' and not r.get('spot') and len(sizes) == 1 and actual
+                and abs(float(sizes[0]) - actual) > 0.011):
+            found.append(f"“{r['op']['name']}” uses a {values.number_text(actual, 3)} mm "
+                         f"{r['tool'].get('type') or 'tool'}.")
+    for snapshot, was in ((after, before),):
+        states = {o['id']: o.get('suppressed') for s in was['setups'] for o in s['operations']}
+        off = [o['name'] for s in snapshot['setups'] for o in s['operations']
+               if o.get('suppressed') and not states.get(o['id'], False)]
+        if off:
+            found.append(f'Switched off (suppressed): {", ".join(off)}.')
+    return found
+
+
+def _quoted(names: list[str]) -> str:
+    return ', '.join(f'“{n}”' for n in names)
+
+
+def _tools(old: list[dict], new: list[dict], found: list[dict]) -> dict:
+    """The tools the program uses now, and those it no longer does."""
+    def table(records: list[dict]) -> dict[tuple, dict]:
+        out: dict[tuple, dict] = {}
+        for r in records:
+            if r['tool']:
+                out.setdefault((number(r['tool']), cutter(r['tool'])), r['tool'])
+        return out
+    was, now = table(old), table(new)
+    rows = []
+    for key, tool in now.items():
+        geometry = tool.get('geometry') or {}
+        unit = 'in' if tool.get('unit') == 'inches' else 'mm'
+        reach = geometry.get('LB')
+        holder = (tool.get('holder') or {}).get('description') or ''
+        before = was.get(key)
+        note, status = '', 'new'
+        if before:
+            status = 'kept'
+            lines = [d for d in tools.differences(before, tool)
+                     if d['key'] in ('geometry.LB', 'holder', 'geometry.LCF')]
+            if lines:
+                status = 'changed'
+                note = '; '.join(f"{d['label'].split(' (')[0].lower()} {d['before']} → {d['after']}"
+                                 for d in lines)
+        else:
+            twin = next((t for k, t in was.items() if k not in now and _same_cutter(t, tool)
+                         and t.get('product-id') and t.get('product-id') == tool.get('product-id')),
+                        None)
+            if twin:
+                status, note = 'kept', f'the same cutter as {number(twin)} before'
+        users = {r['op']['name'] for r in new
+                 if (number(r['tool']), cutter(r['tool'])) == key}
+        rows.append({
+            'number': key[0], 'cutter': key[1], 'status': status, 'note': note,
+            'name': tool.get('description') or '',
+            'holder': ', '.join(p for p in (
+                holder, f'{values.number_text(reach, 3)} {unit} out'
+                if isinstance(reach, (int, float)) else '') if p),
+            'used': [a['title'] for a in found if a['status'] != 'gone' and users & set(a['names'])],
+        })
+    rows.sort(key=lambda r: (r['status'] == 'kept' and not r['note'], int(r['number'][1:] or 0)
+                             if r['number'][1:].isdigit() else 0))
+    return {'now': rows, 'gone': [f'{n} {c}'.strip() for n, c in was if (n, c) not in now]}
+
+
+def _cad(before: dict, after: dict, comparison: dict) -> dict:
+    part = areas._part(after) or areas._part(before)
+    entries = [e for s in comparison['sections'] if s['id'] == 'bodies' for e in s['entries']]
+    boxes = {b['key']: b['box'] for snapshot in (before, after)
+             for b in snapshot['design']['bodies'] if b['box']}
+    inside, outside = [], []
+    for entry in entries:
+        box = boxes.get(entry['id'].removeprefix('body:'))
+        fits = bool(part and box and all(box[k] >= part[k] - 0.01 and box[k + 3] <= part[k + 3] + 0.01
+                                         for k in range(3)))
+        (inside if fits or not part else outside).append(entry)
+    dimensions = [line for s in comparison['sections'] if s['id'] == 'dims'
+                  for e in s['entries'] for line in e['changes']]
+    features = [e for s in comparison['sections'] if s['id'] == 'features' for e in s['entries']]
+    moved = [e for e in entries if e['kind'] == 'changed']
+    return {
+        'known': part is not None, 'part': [e['title'] for e in inside],
+        'other': list(dict.fromkeys(e['title'] for e in outside)),
+        'dimensions': [{'label': d['label'], 'before': d['before'], 'after': d['after']}
+                       for d in dimensions],
+        'features': dict(Counter(e['kind'] for e in features)), 'reshaped': len(moved),
+    }
+
+
+# --- Sentences ----------------------------------------------------------------------
+
+def _listed(items: list[str], most: int = 4) -> str:
+    shown = items[:most] + ([f'{len(items) - most} more'] if len(items) > most else [])
+    return shown[0] if len(shown) == 1 else f'{", ".join(shown[:-1])} and {shown[-1]}'
+
+
+def _lower(title: str) -> str:
+    return title[:1].lower() + title[1:]
+
+
+def headlines(summary: dict, hidden: set[str] = frozenset()) -> list[tuple[str, str]]:
+    """The main points as (lead word, sentence), the widest first."""
+    shown = [a for a in summary['areas'] if a['id'] not in hidden]
+    points: list[tuple[str, str]] = []
+    cad = summary['cad']
+    if cad['known'] and not cad['part']:
+        points.append(('Part', 'No change was found in the finished part model.' + (
+            ' The CAD changes are in the fixture or stock around it.'
+            if cad['other'] or cad['dimensions'] else '')))
+    elif cad['part']:
+        points.append(('Part', f'The part model changed: {_listed(cad["part"])}.'))
+    points += _setup_points(summary['setup'])
+    points += _rough_points(shown)
+    points += _finish_points(shown)
+    points += _hole_points(shown, summary['unit'])
+    points += _edge_points(shown)
+    new = [a for a in shown if a['status'] == 'new' and a['kind'] != 'rough']
+    if new:
+        points.append(('New', f'{_listed([a["title"] for a in new])}: nothing in the older version '
+                              'cut this on its own.'))
+    gone = [a for a in shown if a['status'] == 'gone']
+    if gone:
+        points.append(('No longer there', f'{_listed([a["title"] for a in gone], 8)}: no operation '
+                                          'was found that replaces this.'))
+    return points
+
+
+def _setup_points(lines: list[dict]) -> list[tuple[str, str]]:
+    parts = []
+    for line in lines:
+        if line['key'] == 'machine':
+            parts.append(f'machine set to {line["after"]}' if line['before'] == 'none'
+                         else f'machine {line["before"]} → {line["after"]}')
+        elif line['key'] == 'job_workOffset':
+            parts.append(f'work offset {line["before"]} → {line["after"]}')
+        elif line['key'] == 'orientation':
+            parts.append('work axes turned')
+        elif line['key'] == 'origin':
+            parts.append(f'work origin {line["after"]}')
+        elif line['key'] == 'new':
+            parts.append(f'new setup “{line["setup"]}” ({line["after"].removeprefix("new: ")})')
+        elif line['key'] == 'removed':
+            parts.append(f'setup “{line["setup"]}” removed')
+        else:
+            parts.append(f'{_lower(line["label"])} {line["before"]} → {line["after"]}')
+    text = ', '.join(dict.fromkeys(parts))
+    return [('Setup', f'{text[:1].upper()}{text[1:]}.')] if text else []
+
+
+def _rough_points(shown: list[dict]) -> list[tuple[str, str]]:
+    rough = [a for a in shown if a['kind'] == 'rough' and a['status'] in ('replaced', 'new')]
+    if not rough:
+        return []
+
+    def ladder(when: str) -> list[str]:
+        sizes: dict[str, float] = {}
+        for area in rough:
+            sizes.update(area['facts'][when]['sizes'])
+        return [c for c, _ in sorted(sizes.items(), key=lambda s: -s[1])]
+    was, now = ladder('before'), ladder('now')
+    if set(was) == set(now):
+        return []
+    text = f'Now uses {_listed(now, 5)}'
+    return [('Roughing', f'{text} (was {_listed(was, 5)}).' if was else f'{text}.')]
+
+
+def _finish_points(shown: list[dict]) -> list[tuple[str, str]]:
+    points = []
+    finish = [a for a in shown if a['kind'] in ('flat', 'local', 'wall', 'surface')
+              and a['status'] == 'replaced']
+    uses: dict[str, list[dict]] = {}
+    for area in finish:
+        for name in area['facts']['now']['cutters']:
+            if name not in area['facts']['before']['cutters']:
+                uses.setdefault(name, []).append(area)
+    told = set()
+    for name, where in sorted(uses.items(), key=lambda u: -len(u[1])):
+        if len(where) < 2:
+            continue
+        was = list(dict.fromkeys(c for a in where for c in a['facts']['before']['cutters']))
+        points.append(('Finishing', f'One tool, {name}, now cuts {_listed([_lower(a["title"]) for a in where], 5)} '
+                                    f'(was {_listed(was)}).'))
+        told |= {a['id'] for a in where}
+        break
+    for area in finish:
+        was, now = area['facts']['before'], area['facts']['now']
+        if area['id'] in told or len(now['cutters']) <= len(was['cutters']):
+            continue
+        points.append((area['title'], f'{was["steps"]} step{"" if was["steps"] == 1 else "s"} with '
+                       f'{_listed(was["cutters"])} became {now["steps"]} with {_listed(now["cutters"], 5)}.'))
+    return points
+
+
+def _hole_points(shown: list[dict], unit: str) -> list[tuple[str, str]]:
+    holes = [a for a in shown if a['kind'] == 'hole' and a['before'] and a['now']]
+    points = []
+    spotted = [a for a in holes if 'Spot' in a['facts']['now']['methods']
+               and 'Spot' not in a['facts']['before']['methods']]
+    sentences = []
+    if len(spotted) > 1:
+        sentences.append(f'{len(spotted)} holes are now spotted first.')
+    for area in holes:
+        was = [m for m in area['facts']['before']['methods'] if m != 'Spot']
+        now = [m for m in area['facts']['now']['methods'] if m != 'Spot']
+        if was != now:
+            done = [', then '.join(_DONE.get(m, m.lower()) for m in ms) for ms in (now, was)]
+            sentences.append(f'{area["title"]}: now {done[0]} (was {done[1]}).')
+    speeds = [(a['facts']['before']['drillSpeed'], a['facts']['now']['drillSpeed']) for a in holes]
+    speeds = [(b, n) for b, n in speeds if b and n]
+    if len(speeds) > 1 and all(n < b * (1 - _SPEED_CHANGE) for b, n in speeds) or (
+            len(speeds) > 1 and all(n > b * (1 + _SPEED_CHANGE) for b, n in speeds)):
+        word = 'ft/min' if unit == 'in' else 'm/min'
+        sentences.append(f'Drills run {"slower" if speeds[0][1] < speeds[0][0] else "faster"}: '
+                         + ', '.join(f'{b} → {n}' for b, n in speeds) + f' {word}.')
+    if sentences:
+        points.append(('Holes', ' '.join(sentences)))
+    return points
+
+
+def _edge_points(shown: list[dict]) -> list[tuple[str, str]]:
+    points = []
+    for area in shown:
+        was, now = area['facts']['before']['cutters'], area['facts']['now']['cutters']
+        if area['kind'] == 'edge' and area['status'] == 'replaced' and set(was) != set(now):
+            points.append(('Edges', f'Chamfers and deburring now use {_listed(now)} (was {_listed(was)}).'))
+    return points

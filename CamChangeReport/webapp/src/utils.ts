@@ -1,4 +1,4 @@
-import type { AppState, Entry, Note, ProgramFile, Version } from './types'
+import type { AppState, Note, ProgramFile, Step, Version } from './types'
 
 export function isAppState(value: unknown): value is AppState {
   return typeof value === 'object' && value !== null
@@ -18,11 +18,9 @@ export function fileLabel(file: ProgramFile): string {
   return [file.label, ...saved].filter(Boolean).join(', ') + (file.unsaved ? ', plus unsaved edits' : '')
 }
 
-/** "Changed as a result" on one line. */
-export function followsText(entry: Entry): string {
-  return entry.follows
-    .map((f) => (entry.kind === 'added' ? `${f.label}: ${f.after}` : `${f.label}: ${f.before} → ${f.after}`))
-    .join('; ')
+/** "2 × Contour, 3/16 in bull" */
+export function stepText(step: Step): string {
+  return `${step.times > 1 ? `${step.times} × ` : ''}${step.method}, ${step.tool}`
 }
 
 export function hiddenCount(notes: Record<string, Note>): number {

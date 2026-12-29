@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Entry, ProgramFile, Version } from './types'
-import { firstChoice, followsText, hiddenCount, isAppState, fileLabel } from './utils'
+import type { ProgramFile, Version } from './types'
+import { firstChoice, hiddenCount, isAppState, fileLabel, stepText } from './utils'
 
 const version = (n: number, extra: Partial<Version> = {}): Version => ({
   version: n, saved_by: 'A', saved_on: '', comment: '', suggested: false, ...extra,
@@ -31,16 +31,11 @@ describe('fileLabel', () => {
   })
 })
 
-describe('followsText', () => {
-  const entry = (kind: Entry['kind']): Entry => ({
-    id: 'e', title: '', kind, detail: '', changes: [],
-    follows: [{ id: 'a', label: 'Stepover', before: '0.1 in', after: '0.2 in' }],
-  })
-  it('shows both values for a changed operation', () => {
-    expect(followsText(entry('changed'))).toBe('Stepover: 0.1 in → 0.2 in')
-  })
-  it('shows only the setting for an added one', () => {
-    expect(followsText(entry('added'))).toBe('Stepover: 0.2 in')
+describe('stepText', () => {
+  it('counts a step only when it is done more than once', () => {
+    const step = { method: 'Contour', tool: '3/16 in bull', figures: '', times: 1 }
+    expect(stepText(step)).toBe('Contour, 3/16 in bull')
+    expect(stepText({ ...step, times: 2 })).toBe('2 × Contour, 3/16 in bull')
   })
 })
 

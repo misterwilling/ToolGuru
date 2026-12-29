@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -42,6 +43,11 @@ def print_page(browser: Path, page: Path, target: Path) -> bool:
         while not _finished(target) and time.monotonic() < until:
             time.sleep(0.2)
     return _finished(target)
+
+
+def pages(target: Path) -> int:
+    """How many pages Edge made. It writes each page's entry uncompressed."""
+    return len(re.findall(rb'/Type\s*/Page\b(?!s)', target.read_bytes()))
 
 
 def _finished(target: Path) -> bool:

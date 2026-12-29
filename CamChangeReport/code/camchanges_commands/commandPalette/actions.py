@@ -7,6 +7,7 @@ import re
 
 from camchanges_lib import store
 from camchanges_lib.report import summary_lines
+from camchanges_lib.summary import headlines
 
 from .state import State
 
@@ -19,11 +20,22 @@ def view(state: State) -> dict:
         'progress': state.progress,
         'error': state.error,
         'notice': state.notice,
-        'comparison': state.comparison,
-        'summary': summary_lines(state.comparison['counts']) if state.comparison else [],
+        'comparison': _shown(state.comparison) if state.comparison else None,
+        'summary': summary_lines(state.comparison) if state.comparison else [],
+        'headlines': headlines(state.comparison['summary'], {
+            id_ for id_, note in state.notes.items() if note.get('hidden')})
+        if state.comparison else [],
         'pictures': len(state.pictures),
         'notes': state.notes,
     }
+
+
+def _shown(comparison: dict) -> dict:
+    """What the palette lists: the same areas as the report."""
+    summary = comparison['summary']
+    return {**{k: comparison[k] for k in ('job', 'before', 'after', 'warnings')},
+            'areas': [{k: v for k, v in a.items() if k != 'facts'} for a in summary['areas']],
+            'check': summary['check']}
 
 
 def begin(state: State) -> None:

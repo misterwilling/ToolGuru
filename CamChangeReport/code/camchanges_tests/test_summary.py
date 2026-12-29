@@ -1,0 +1,169 @@
+"""What replaced what, and what the short report says about it. The programs
+are made up; each has one trap that a comparison by id or name falls into."""
+
+import pytest
+
+from camchanges_lib import areas, compare, report, summary
+
+IN = 2.54
+UP, DOWN = [0, 0, 1], [0, 0, -1]
+PART = [0, 0, 0, 10, 10, 2]
+HOLE, SLOT = [1, 1, 0, 1.5, 1.5, 2], [4, 4, 1, 6, 6, 1]
+
+
+def cutter(number, kind, size, radius=0, **more):
+    return {'type': kind, 'unit': 'inches', 'description': f'{size} {kind}',
+            'geometry': {'DC': size, 'RE': radius, 'LB': 1.0}, 'holder': {'description': 'H'},
+            'post-process': {'number': number}, **more}
+
+
+TOOLS = {str(t['post-process']['number']): t for t in (
+    cutter(1, 'flat end mill', 0.5), cutter(2, 'flat end mill', 0.25), cutter(3, 'drill', 0.2),
+    cutter(4, 'spot drill', 0.25), cutter(5, 'chamfer mill', 0.25), cutter(6, 'reamer', 0.2))}
+
+
+def op(id_, name, strategy, tool, place=None, *, axis=UP, time=60.0, feed=20.0, **lengths):
+    settings = {'tool_feedCutting': {'t': 'Cutting Feedrate', 's': True, 'v': feed * 25.4, 'k': 3,
+                                     'e': f'{feed} in/min', 'w': True}}
+    for key, value in lengths.items():
+        settings[key] = {'t': key, 's': True, 'v': value * IN, 'k': 1, 'e': f'{value} in', 'w': True}
+    if 'stockToLeave' in lengths:
+        settings['useStockToLeave'] = {'t': 'Stock to Leave', 's': True, 'v': True, 'e': 'true', 'w': True}
+    if place:
+        settings[{'drill': 'holeFaces'}.get(strategy, 'contours')] = {
+            't': 'Geometry', 's': True, 'sel': [{'kind': 'face', 'box': b} for b in place]}
+    return {'id': str(id_), 'name': name, 'strategy': strategy, 'tool': str(tool), 'axis': axis,
+            'settings': settings, 'toolpath': {'state': 'valid', 'time': time}}
+
+
+def program(*operations, bodies=()):
+    return {
+        'file': {'id': 'j', 'name': 'Job', 'label': 'V', 'saved_by': '', 'saved_on': ''},
+        'unit': 'in', 'content': 'c', 'problems': [], 'tools': TOOLS,
+        'setups': [{'id': 's', 'name': 'Setup1', 'settings': {}, 'machine': '', 'part': PART,
+                    'wcs': None, 'operations': list(operations)}],
+        'design': {'history': True, 'features': [], 'dimensions': [], 'links': [], 'bodies': list(bodies)}}
+
+
+def summed(before, after):
+    return compare.compare(program(*before), program(*after))['summary']
+
+
+def table(result):
+    return {a['title']: (a['status'], [s['method'] for s in a['before']], [s['method'] for s in a['now']])
+            for a in result['areas']}
+
+
+def test_a_drill_turned_into_the_spot_of_a_new_drill_is_one_hole():
+    result = summed([op(7, '5mm drill', 'drill', 3, [HOLE])],
+                    [op(7, 'SPOT 5mm drill', 'drill', 4, [HOLE]), op(46, '5mm drill (2)', 'drill', 3, [HOLE]),
+                     op(47, '5mm ream', 'drill', 6, [HOLE])])
+    assert table(result) == {'5 mm hole': ('replaced', ['Drill'], ['Spot', 'Drill', 'Ream'])}
+    assert ('Holes', '5 mm hole: now drilled, then reamed (was drilled).') in summary.headlines(result)
+
+
+def test_a_pointed_tool_after_the_drill_is_an_edge_break():
+    hole = [op(1, 'Drill', 'drill', 3, [HOLE])]
+    result = summed(hole + [op(2, 'Csk', 'drill', 4, [HOLE])], hole + [op(3, 'Edge', 'contour2d', 5, [HOLE])])
+    assert table(result) == {'Chamfers and deburring': ('replaced', ['Countersink'], ['Chamfer'])}
+
+
+def test_an_operation_that_changed_sides_is_told_by_what_it_cuts_now():
+    result = summed([op(4, 'Flat A', 'flat', 2, axis=DOWN), op(10, 'Flat B', 'flat', 2)],
+                    [op(4, 'Flat A', 'flat', 1), op(82, 'Flat A (2)', 'flat', 1, axis=DOWN)])
+    assert {a['title']: a['names'] for a in result['areas']} == {
+        'Flats (+Z side)': ['Flat A'], 'Flats (−Z side)': ['Flat A (2)']}
+    assert result['check'] == ['Now cut from the other side (−Z → +Z), whatever the name says: “Flat A”.']
+
+
+def test_milling_replaces_a_drill_only_with_a_reason_to_think_so():
+    bigger = [0.9, 0.9, 0, 1.55, 1.55, 2]
+    drilled = [op(1, 'Clearance holes', 'drill', 3, [HOLE])]
+    [area] = summed(drilled, [op(2, 'Mill clearance hole', 'contour2d', 2, [bigger])])['areas']
+    assert (area['title'], area['status'], area['sure']) == ('Clearance holes', 'replaced', False)
+    # A pocket around the hole is as near, but nothing ties the two together.
+    apart = summed(drilled, [op(2, 'Counterbore wall', 'contour2d', 2, [bigger])])
+    assert sorted(a['status'] for a in apart['areas']) == ['gone', 'new']
+
+
+def test_roughing_is_told_by_side_with_all_its_steps():
+    result = summed([op(1, 'Rough', 'adaptive', 2, maximumStepdown=0.7)],
+                    [op(5, 'Main', 'adaptive', 1, maximumStepdown=0.5), op(1, 'Rough', 'adaptive', 2, maximumStepdown=0.3)])
+    [area] = result['areas']
+    assert (area['title'], area['status']) == ('Roughing', 'replaced')
+    assert [s['figures'] for s in area['now']] == ['0.5 deep · F20', '0.3 deep · F20']
+    assert summary.headlines(result)[-1] == ('Roughing', 'Now uses 1/2 in flat and 1/4 in flat (was 1/4 in flat).')
+
+
+def test_one_edit_is_one_line_and_not_a_trend():
+    result = summed([op(1, 'Slot wall', 'contour2d', 2, [SLOT], tolerance=0.001)],
+                    [op(1, 'Slot wall', 'contour2d', 2, [SLOT], tolerance=0.0005)])
+    [area] = result['areas']
+    assert (area['title'], area['status'], area['also']) == ('Slot wall', 'changed', ['tolerance 0.001 in → 0.0005 in'])
+    assert [lead for lead, _ in summary.headlines(result)] == ['Part']
+
+
+def test_the_same_program_has_no_areas():
+    same = [op(1, 'Rough', 'adaptive', 1), op(2, 'Drill', 'drill', 3, [HOLE])]
+    assert summed(same, same)['areas'] == []
+
+
+def test_work_that_nothing_replaces_is_named():
+    result = summed([op(1, 'Rough', 'adaptive', 1), op(2, 'Slot wall', 'contour2d', 2, [SLOT])],
+                    [op(1, 'Rough', 'adaptive', 1)])
+    assert table(result) == {'Slot wall': ('gone', ['Contour'], [])}
+    assert summary.headlines(result)[-1][1].startswith('Slot wall: no operation was found')
+    [area] = result['areas']
+    assert [lead for lead, _ in summary.headlines(result, {area['id']})] == ['Part']
+
+
+def test_every_operation_is_in_one_area():
+    before = [op(1, 'A', 'adaptive', 1), op(2, 'B', 'contour2d', 2, [SLOT]), op(3, 'C', 'drill', 3, [HOLE]),
+              op(4, 'D', 'chamfer2d', 5, [SLOT])]
+    after = [op(9, 'E', 'ramp', 2, [SLOT]), op(3, 'C', 'drill', 4, [HOLE]), op(8, 'F', 'bore', 2, [HOLE])]
+    records = areas.number_operations(program(*before), program(*after), [(0, 0)], [('3', '3')])
+    placed = [r['order'] for g in areas.sort(records) for r in g['before'] + g['after']]
+    assert sorted(placed) == list(range(7))
+
+
+def test_what_could_scrap_a_part_is_always_told():
+    old = op(1, 'Boss', 'contour2d', 2, [SLOT])
+    new = op(1, 'Boss', 'contour2d', 2, [SLOT], stockToLeave=-0.002)
+    for each, value, shown in ((old, 'wear', 'Wear'), (new, 'computer', 'In computer')):
+        each['settings']['compensationType'] = {'t': 'Compensation Type', 's': True, 'v': value,
+                                                'n': shown, 'e': f"'{value}'", 'w': True}
+    comparison = compare.compare(program(old), program(new, op(2, '4mm drill', 'drill', 3, [HOLE])))
+    page = report.build(comparison, {}, [], report.LEVELS - 1)
+    assert '“Boss”: cutter compensation changed from Wear to In computer.' in page
+    assert '“Boss” −0.002 radial' in page
+    assert '“4mm drill” uses a 5.08 mm drill.' in page
+
+
+def test_a_changed_fixture_is_not_a_changed_part():
+    body = lambda key, box, volume: {'key': key, 'name': key, 'where': '', 'box': box, 'volume': volume,
+                                     'area': 1.0, 'faces': 6, 'material': '', 'visible': True}
+    vise = [-5, -5, -5, 15, 15, 0]
+    old = [body('Part', PART, 5.0), body('Vise', vise, 9.0)]
+    fixture = compare.compare(program(bodies=old), program(bodies=[old[0], body('Vise', vise, 8.0)]))['summary']
+    assert (fixture['cad']['part'], fixture['cad']['other']) == ([], ['Vise'])
+    part = compare.compare(program(bodies=old), program(bodies=[body('Part', PART, 4.0), old[1]]))['summary']
+    assert summary.headlines(part)[0] == ('Part', 'The part model changed: Part.')
+
+
+def test_a_long_program_is_cut_short_openly_and_never_a_reason():
+    spots = [[n, 0, 0, n + 0.4, 0.4, 1] for n in range(40)]
+    before = [op(n, f'Wall{chr(97 + n % 26) * (n // 26 + 3)}', 'contour2d', 1, [s]) for n, s in enumerate(spots)]
+    after = [op(n, b['name'], 'contour2d', 2, [s], time=60 + n) for n, (b, s) in enumerate(zip(before, spots))]
+    comparison = compare.compare(program(*before), program(*after))
+    assert len(comparison['summary']['areas']) == 40
+    least = comparison['summary']['areas'][0]
+    page = report.build(comparison, {least['id']: {'text': 'broke'}}, [], report.LEVELS - 1)
+    assert page.count('class="tag replaced"') == 9
+    assert '<b>Why:</b> broke' in page and 'Also changed, without room here:' in page
+
+
+@pytest.mark.parametrize('size, unit, shown', [
+    (0.5, 'inches', '1/2 in'), (0.0313, 'inches', '1/32 in'), (0.02, 'inches', '0.02 in'),
+    (1.25, 'inches', '1-1/4 in'), (1.0, 'inches', '1 in'), (4, 'millimeters', '4 mm')])
+def test_cutter_sizes_read_as_on_the_tool(size, unit, shown):
+    assert summary.size_text(size, unit) == shown

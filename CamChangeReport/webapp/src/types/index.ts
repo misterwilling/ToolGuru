@@ -19,31 +19,23 @@ export interface Version {
   suggested: boolean
 }
 
-export interface Line {
-  id: string
-  label: string
-  before: string
-  after: string
+export interface Step {
+  method: string
+  tool: string
+  figures: string
+  times: number
 }
 
-export interface Entry {
+/** One area of the part, with what cut it before and what cuts it now. */
+export interface Area {
   id: string
   title: string
-  kind: 'changed' | 'added' | 'removed'
-  detail: string
-  changes: Line[]
-  follows: Line[]
-}
-
-export interface Section {
-  id: string
-  kind: 'setup' | 'tools' | 'cad'
-  title: string
-  entries: Entry[]
-}
-
-export interface Repeated extends Line {
-  operations: string[]
+  status: 'new' | 'replaced' | 'changed' | 'gone'
+  sure: boolean
+  before: Step[]
+  now: Step[]
+  also: string[]
+  names: string[]
 }
 
 export interface Comparison {
@@ -51,8 +43,8 @@ export interface Comparison {
   before: ProgramFile
   after: ProgramFile
   warnings: string[]
-  repeated: Repeated[]
-  sections: Section[]
+  areas: Area[]
+  check: string[]
 }
 
 export interface Note {
@@ -69,6 +61,7 @@ export interface AppState {
   notice: string
   comparison: Comparison | null
   summary: string[]
+  headlines: [string, string][]
   pictures: number
   notes: Record<string, Note>
   theme: 'light' | 'dark'

@@ -147,14 +147,6 @@ def test_operations_inside_a_folder_are_read():
         'Folder': ('none', 'Roughing'), 'Maximum Roughing Stepdown': ('0.5 in', '0.25 in')}
 
 
-def test_the_same_edit_on_three_operations_is_summed_up():
-    old = [adaptive(n, f'R{n}') for n in (10, 11, 12)]
-    new = [adaptive(n, f'R{n}', stepdown=0.25) for n in (10, 11, 12)]
-    [group] = run(one_setup(*old), one_setup(*new))['repeated']
-    assert (group['before'], group['after'], group['operations']) == (
-        '0.5 in', '0.25 in', ['R10', 'R11', 'R12'])
-
-
 def test_a_switched_on_group_shows_the_values_that_now_apply():
     def op(on):
         return adaptive(10, 'A', extra=[

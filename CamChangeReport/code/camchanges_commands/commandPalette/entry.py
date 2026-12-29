@@ -194,10 +194,15 @@ def _on_make_report(args: adsk.core.CustomEventArgs) -> None:
             return
         target = Path(dialog.filename)
         page = state.folder / 'report.html'
-        page.write_text(report.build(state.comparison, state.notes, state.pictures),
-                        encoding='utf-8')
         browser = pdf.find_browser()
-        if browser and pdf.print_page(browser, page, target):
+        printed = False
+        for level in range(report.LEVELS):
+            page.write_text(report.build(state.comparison, state.notes, state.pictures, level),
+                            encoding='utf-8')
+            printed = bool(browser) and pdf.print_page(browser, page, target)
+            if not printed or pdf.pages(target) <= report.MAX_PAGES:
+                break
+        if printed:
             os.startfile(target)
             state.notice = f'Saved {target.name}.'
         else:

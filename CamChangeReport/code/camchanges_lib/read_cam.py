@@ -19,6 +19,8 @@ from camchanges_lib.guarded import Reader, items, quiet, short_type, words
 # on the last two.
 _FEED_SCALE, _RAPID, _TOOL_CHANGE = 100.0, 10.0, 0.0
 
+_OUTSIDE_LOOPS = 1       # adsk.cam.LoopTypes.OnlyOutsideLoops
+
 # Fusion titles the settings of every height just "From" and "Offset".
 _HEIGHTS = {'clearanceHeight': 'Clearance height', 'retractHeight': 'Retract height',
             'feedHeight': 'Feed height', 'topHeight': 'Top height',
@@ -49,14 +51,17 @@ def read(cam: adsk.cam.CAM, reader: Reader) -> tuple[list[dict], dict[str, dict]
         machine = reader.get('machine', lambda: setup.machine)
         operations: list[dict] = []
         _walk(cam, reader, setup.children, [], operations, tool_table, titles)
+        frame = reader.get('work coordinate system',
+                           lambda: list(setup.workCoordinateSystem.asArray()))
         for k, operation in enumerate(operations):
+            if operation.get('axis') == 'setup':
+                operation['axis'] = [round(frame[n], 6) + 0.0 for n in (2, 6, 10)] if frame else None
             operation['previous'] = operations[k - 1]['name'] if k else ''
         setups.append({
             **_base(reader, setup, 'setup', titles),
             'part': _part_box(reader, setup),
             'machine': ' '.join(p for p in (machine.vendor, machine.model) if p) if machine else '',
-            'wcs': reader.get('work coordinate system',
-                              lambda: [round(v, 7) for v in setup.workCoordinateSystem.asArray()]),
+            'wcs': [round(v, 7) for v in frame] if frame else None,
             'operations': operations,
         })
     return setups, tool_table
@@ -94,7 +99,37 @@ def _walk(cam: adsk.cam.CAM, reader: Reader, children: Any, path: list[str],
             preset = reader.get('cutting data preset', lambda: operation.toolPreset)
             entry['preset'] = preset.name if preset else ''
             entry['toolpath'] = _toolpath(cam, operation)
+            entry['axis'] = _axis(operation)
         out.append(entry)
+
+
+def _axis(operation: adsk.cam.Operation) -> list[float] | str | None:
+    """Where the tool comes from, in model axes. Fusion has no property for it,
+    so it is worked out from the tool orientation: 'setup' when that is the
+    setup's own, None when it is given in a way that is not read here."""
+    def value(name: str) -> Any:
+        return quiet(lambda: operation.parameters.itemByName(name).value.value)
+    if not value('overrideToolView'):
+        return 'setup'
+    if 'Z' not in str(value('view_orientation_mode')):
+        return None
+    picked = value('view_orientation_axisZ')
+    if not picked:
+        return 'setup'
+    way = quiet(lambda: _normal(picked[0]))
+    if way is None:
+        return None
+    sign = -1 if value('view_orientation_flipZ') else 1
+    return [round(sign * v, 6) + 0.0 for v in way]
+
+
+def _normal(entity: Any) -> tuple[float, float, float] | None:
+    """The way a face looks. An edge or axis does not say which end is up."""
+    if short_type(entity) != 'BRepFace':
+        return None
+    # `geometry.normal` points into the body on reversed faces; this does not.
+    ok, normal = entity.evaluator.getNormalAtPoint(entity.pointOnFace)
+    return (normal.x, normal.y, normal.z) if ok else None
 
 
 def _base(reader: Reader, item: Any, strategy: str, titles: dict) -> dict:
@@ -166,18 +201,36 @@ def _curves(reader: Reader, value: Any) -> list[dict]:
         kind = words(short_type(selection)).replace(' selection', '').lower()
         geometry = reader.get('selected contours', lambda: selection.inputGeometry) or []
         boxes = [_place(entity).get('box') for entity in geometry]
-        found.append({'kind': kind, 'box': sorted(b for b in boxes if b)})
+        entry = {'kind': kind, 'box': sorted(b for b in boxes if b)}
+        if kind == 'silhouette' and quiet(lambda: selection.isSetupModelSelected):
+            # The outer outline of what the setup machines.
+            entry['whole'] = quiet(lambda: int(selection.loopType)) == _OUTSIDE_LOOPS
+        found.append(entry)
     return found
 
 
 def _place(entity: Any) -> dict:
     """What a selected thing is and where, to 0.01 mm."""
     kind = words(short_type(entity).replace('BRep', '')).lower()
+    if quiet(lambda: entity.parentSketch):
+        curve = quiet(lambda: _curve_box(entity.worldGeometry))
+        return {'kind': kind, 'box': curve} if curve else {'kind': kind}
     box = quiet(lambda: entity.boundingBox)
     if box is None:
         return {'kind': kind}
     return {'kind': kind, 'box': [round(v, 3) + 0.0 for p in (box.minPoint, box.maxPoint)
                                   for v in (p.x, p.y, p.z)]}
+
+
+def _curve_box(curve: Any) -> list[float] | None:
+    """A sketch curve's own box is in the sketch's coordinates, and all zeros
+    for an arc, so points along the curve in the model are used."""
+    ok, start, end = curve.evaluator.getParameterExtents()
+    ok, points = curve.evaluator.getStrokes(start, end, 0.001) if ok else (False, [])
+    if not ok:
+        return None
+    return [round(pick(getattr(p, axis) for p in points), 3) + 0.0
+            for pick in (min, max) for axis in ('x', 'y', 'z')]
 
 
 def _tool(reader: Reader, operation: adsk.cam.Operation, table: dict[str, dict]) -> str:

@@ -1,10 +1,13 @@
 # CAM Change Report
 
 A Fusion add-in that compares a CAM program with an older state of itself and
-writes a PDF of what changed: setups, operations and their settings, tools and
-holders, CAD features, dimensions and size, with before and after pictures.
-It is meant for telling a programmer what was changed at the machine side, and
-why.
+writes a PDF of at most four pages for the programmer: the main changes, what to
+check before reusing them, and each area of the part with how it was cut before
+and how it is cut now, with the reasons somebody typed.
+
+Operations are matched by where they cut, not by name or id, so a drill that
+became a spot, a drill and a ream reads as one replaced hole. The rules are in
+`code/camchanges_lib/areas.py`.
 
 It never changes, regenerates or saves a program.
 
@@ -25,7 +28,7 @@ It never changes, regenerates or saves a program.
    - type the date and time of the programmer's last save, as History shows it.
      The last version saved by then is opened. This needs a hub that numbers its
      versions; where it does not, use History.
-3. Press **Compare**. Add reasons, leave out what is not worth sending, and press
+3. Press **Compare**. Add a note or reasons, leave out what is not worth sending, and press
    **Make PDF report**.
 
 ## What it cannot do

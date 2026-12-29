@@ -48,9 +48,12 @@ def test_from_opening_to_pdf(palette, monkeypatch):
 
     answer, view = palette.click('compare', kind='time', time=AT['time'], who='P')
     assert answer['progress'] == 'Opening the older version…'
-    assert (view['progress'], view['error'], view['summary']) == ('', '', ['1 operation edited'])
+    assert (view['progress'], view['error'], view['headlines']) == ('', '', [
+        ('Part', 'The part model changed: Body1.')])
+    assert view['summary'] == ['Operations 1', 'Tools 1', 'Setups 1', 'Cutting time 1:00']
+    assert [a['status'] for a in view['comparison']['areas']] == ['changed']
 
-    palette.click('set_note', id='op:10/maximumStepdown', text='chatter')
+    palette.click('set_note', id='area:rough:10', text='chatter')
     target = palette.folder / 'out.pdf'
     palette.app.userInterface.createFileDialog = lambda: types.SimpleNamespace(
         showSave=lambda: 0, filename=str(target))
@@ -58,10 +61,12 @@ def test_from_opening_to_pdf(palette, monkeypatch):
     monkeypatch.setattr(pdf, 'find_browser', lambda: 'edge')
     monkeypatch.setattr(pdf, 'print_page',
                         lambda browser, page, out: printed.append(page.read_text('utf-8')) or True)
+    sizes = iter([6, 4])   # too long at first, so a shorter one is made
+    monkeypatch.setattr(pdf, 'pages', lambda out: next(sizes))
     monkeypatch.setattr(entry.os, 'startfile', opened.append, raising=False)
     _, view = palette.click('make_report')
     assert view['notice'] == 'Saved out.pdf.'
-    assert opened == [target]
+    assert opened == [target] and len(printed) == 2
     assert '<b>Why:</b> chatter' in printed[0] and 'data:image/png;base64' in printed[0]
 
 

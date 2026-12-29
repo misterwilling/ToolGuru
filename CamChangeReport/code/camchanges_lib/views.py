@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-MAX_BODIES = 8          # more pairs than this is a wall of pictures
+MAX_PAIRS = 2           # a short report has no room for more
 _WHOLE = 0.85           # a body this much of the whole part is already shown
 # From the front, right and above: the usual "iso" corner view.
 _DIRECTION = (1 / math.sqrt(3), -1 / math.sqrt(3), 1 / math.sqrt(3))
@@ -21,16 +21,27 @@ def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
     parts = [s['part'] for side in (before, after) for s in side.get('setups', [])
              if s.get('part')]
     whole = _union(parts or [b['box'] for b in list(old.values()) + list(new.values())])
-    pairs = [{'title': 'Whole part', 'sides': ['before', 'after'], 'camera': _camera(whole)}]
     changed = [e for s in comparison['sections'] if s['id'] == 'bodies' for e in s['entries']]
+    cad = comparison['summary']['cad']
+    # Two pictures of a part that is the same tell nothing.
+    pairs = [{'title': 'Whole part', 'sides': ['before', 'after'], 'camera': _camera(whole)}
+             ] if cad['part'] else []
+
+    def size(entry: dict) -> float:
+        key = entry['id'].removeprefix('body:')
+        return max((_diagonal(b[key]['box']) for b in (old, new) if key in b), default=0)
+    changed.sort(key=size, reverse=True)
+    most = MAX_PAIRS if cad['part'] else 1
     for entry in changed:
+        if len(pairs) >= most:
+            break
         key = entry['id'].removeprefix('body:')
         sides = [side for side, bodies in (('before', old), ('after', new)) if key in bodies]
         if not sides:
             continue
         box = _union([bodies[key]['box'] for bodies in (old, new) if key in bodies])
         both = _diagonal(_union([box, whole]))
-        if min(_diagonal(box), _diagonal(whole)) >= _WHOLE * both:
+        if pairs and min(_diagonal(box), _diagonal(whole)) >= _WHOLE * both:
             continue
         camera = _camera(box)
         if any(pair['camera'] == camera for pair in pairs):
@@ -39,8 +50,6 @@ def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
         # empty place is the point.
         pairs.append({'title': entry['title'], 'sides': ['before', 'after'],
                       'camera': camera})
-        if len(pairs) > MAX_BODIES:
-            break
     return pairs
 
 

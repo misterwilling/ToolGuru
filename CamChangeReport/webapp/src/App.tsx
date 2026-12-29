@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { onFusionPush, sendToFusion } from './api/fusionBridge'
-import { LineTable, SectionBlock, type Marks } from './components/Changes'
+import { AreaBlock, GeneralNote, type Marks } from './components/Changes'
 import { VersionPicker } from './components/VersionPicker'
 import type { AppState } from './types'
 import { hiddenCount, isAppState, fileLabel } from './utils'
@@ -61,19 +61,23 @@ export function App() {
         <>
           <p><b>{comparison.job}</b> <span className="muted">
             {fileLabel(comparison.before)} <br />{fileLabel(comparison.after)}</span></p>
-          <p>{state.summary.length > 0 ? <b>{state.summary.join(' · ')}</b> : 'Nothing changed between these versions.'}</p>
+          <p><b>{state.summary.join(' · ')}</b></p>
           <p className="muted">
             {state.pictures > 0 ? `${state.pictures} before and after picture ${state.pictures === 1 ? 'pair goes' : 'pairs go'} in the report.` : 'No pictures in this report.'}
             {leftOut > 0 && ` ${leftOut} left out.`}
           </p>
           {comparison.warnings.map((text) => <div key={text} className="message warning">{text}</div>)}
-          {comparison.repeated.length > 0 && (
+          <GeneralNote key={comparison.after.id + comparison.before.saved_on} marks={marks} />
+          <ul>{state.headlines.map(([lead, text]) => <li key={lead + text}><b>{lead}.</b> {text}</li>)}</ul>
+          {comparison.check.length > 0 && (
             <section>
-              <h2>Same edit on several operations</h2>
-              <LineTable lines={comparison.repeated} marks={marks} />
+              <h2>Check before reuse</h2>
+              <ul>{comparison.check.map((text) => <li key={text}>{text}</li>)}</ul>
             </section>
           )}
-          {comparison.sections.map((section) => <SectionBlock key={section.id} section={section} marks={marks} />)}
+          <h2>Area by area</h2>
+          {comparison.areas.length === 0 && <p>No change was found in the operations.</p>}
+          {comparison.areas.map((area) => <AreaBlock key={area.id} area={area} marks={marks} />)}
         </>
       )}
     </div>

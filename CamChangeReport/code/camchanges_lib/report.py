@@ -1,4 +1,8 @@
-"""The report as one self-contained web page, ready to be printed to PDF."""
+"""The report as one self-contained web page, ready to be printed to PDF.
+
+Written for the programmer who gets it: what changed, area by area, on at
+most four pages. The Fusion file has the details.
+"""
 
 from __future__ import annotations
 
@@ -6,179 +10,270 @@ import base64
 from html import escape
 from pathlib import Path
 
-_KINDS = {'added': 'Added', 'removed': 'Removed'}
+from camchanges_lib.summary import headlines
+
+MAX_PAGES = 4
+GENERAL = 'general'      # the id of the note about the whole job
+# How much goes in, from the usual to the shortest. A shorter one is used
+# when the printed report has more than MAX_PAGES pages.
+_LEVELS = ({'areas': 16, 'steps': 6, 'also': 4, 'tools': 20, 'pictures': 2},
+           {'areas': 12, 'steps': 5, 'also': 2, 'tools': 15, 'pictures': 1},
+           {'areas': 9, 'steps': 3, 'also': 1, 'tools': 10, 'pictures': 1})
+LEVELS = len(_LEVELS)
+_TAGS = {'new': 'New', 'replaced': 'Replaced', 'changed': 'Edited', 'gone': 'Gone'}
 
 _STYLE = """
-@page { size: letter; margin: 14mm 13mm 16mm;
-  @bottom-right { content: counter(page) " / " counter(pages); font: 8pt Arial, sans-serif; color: #666; } }
+@page { size: letter; margin: 13mm 13mm 14mm;
+  @bottom-right { content: counter(page) " / " counter(pages); font: 8pt Arial, sans-serif; color: #555; } }
 * { box-sizing: border-box; }
-body { font: 9.5pt/1.4 Arial, Helvetica, sans-serif; color: #1c1f24; margin: 0; }
-h1 { font-size: 18pt; margin: 0 0 2pt; }
-h2 { font-size: 13pt; margin: 18pt 0 6pt; padding-bottom: 3pt; border-bottom: 1.5pt solid #1c1f24; break-after: avoid; }
-h3 { font-size: 10.5pt; margin: 0; }
-.quiet { color: #5d6470; }
-.versions { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; margin: 10pt 0; }
-.versions div, .warn { border: .75pt solid #c9cdd4; border-radius: 3pt; padding: 6pt 8pt; }
-.versions b { display: block; }
-.warn { background: #fdf6e3; border-color: #dcc68a; margin: 6pt 0; }
-.warn p { margin: 0 0 3pt; } .warn p:last-child { margin: 0; }
-.entry { margin: 0 0 11pt; }
-.head { display: flex; gap: 6pt; align-items: baseline; flex-wrap: wrap; margin-bottom: 3pt; break-after: avoid; }
-.tag { font-size: 8pt; font-weight: bold; padding: 0 4pt; border: .75pt solid currentColor; border-radius: 2pt; }
-.added { color: #17643a; } .removed { color: #a3261d; }
+body { font: 9.5pt/1.35 Arial, Helvetica, sans-serif; color: #1c1f24; margin: 0; }
+h1 { font-size: 17pt; margin: 0 0 2pt; }
+h2 { font-size: 12.5pt; margin: 14pt 0 5pt; padding-bottom: 2pt; border-bottom: 1.5pt solid #1c1f24; break-after: avoid; }
+p { margin: 0 0 4pt; }
+.quiet { color: #555c67; }
+.strip { display: grid; grid-template-columns: repeat(4, 1fr); border: .75pt solid #8b919b; margin: 8pt 0; }
+.strip div { padding: 4pt 8pt; border-left: .75pt solid #c9cdd4; } .strip div:first-child { border-left: none; }
+.strip b { display: block; font-size: 12pt; }
+.warn, .shop { border: .75pt solid #8b919b; padding: 5pt 8pt; margin: 6pt 0; }
+.shop { border-left: 4pt solid #1c1f24; white-space: pre-wrap; }
+ul { margin: 0; padding-left: 13pt; } li { margin-bottom: 3pt; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-th, td { text-align: left; vertical-align: top; padding: 2.5pt 5pt; border-bottom: .5pt solid #d9dce1; overflow-wrap: anywhere; }
-th { font-size: 8pt; color: #5d6470; }
-tr { break-inside: avoid; }
-col.what { width: 34%; }
-td.new { font-weight: bold; }
-.note { margin: 2pt 0; padding: 3pt 6pt; border-left: 2.5pt solid #2b5fb3; background: #eef3fb; white-space: pre-wrap; }
-td.why { padding-top: 0; }
-.follows { margin-top: 4pt; font-size: 8.5pt; color: #4b515b; }
-.follows p { margin: 0 0 1pt; font-weight: bold; break-after: avoid; }
-.pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 8pt; break-inside: avoid; margin: 6pt 0 10pt; }
-.pictures figure { margin: 0; } .pictures img { width: 100%; border: .5pt solid #c9cdd4; display: block; }
-figcaption { font-size: 8pt; color: #5d6470; margin-top: 2pt; }
+th, td { text-align: left; vertical-align: top; padding: 3pt 6pt 3pt 0; overflow-wrap: anywhere; }
+th { font-size: 8.5pt; color: #555c67; border-bottom: .75pt solid #8b919b; }
+tbody { break-inside: avoid; border-bottom: .5pt solid #c9cdd4; }
+thead { display: table-header-group; }
+.areas .what { width: 25%; } .areas .old { width: 33%; }
+.areas p { margin: 0 0 2pt; } .areas td.now p { font-weight: bold; } .areas td p span { font-weight: normal; }
+.under { font-size: 8.5pt; color: #3c424c; }
+.areas td.under { padding: 0 6pt 4pt 0; }
+.why { border-left: 3pt solid #1c1f24; padding: 1pt 0 1pt 6pt; margin: 0 0 4pt; font-size: 9.5pt; font-style: italic; color: #1c1f24; white-space: pre-wrap; }
+.tag { display: inline-block; font-size: 7.5pt; font-weight: bold; text-transform: uppercase; padding: 0 3pt; border: 1pt solid #1c1f24; margin-bottom: 1pt;
+  print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.tag.replaced { background: #1c1f24; color: #fff; } .tag.new { border-width: 2pt; } .tag.gone { border-style: dashed; }
+.pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 8pt; break-inside: avoid; margin: 5pt 0; }
+.pictures figure { margin: 0; } .pictures img { width: 100%; max-height: 62mm; object-fit: cover; border: .5pt solid #c9cdd4; display: block; }
+figcaption { font-size: 8.5pt; color: #555c67; margin-top: 2pt; }
+.leaves { margin-top: 10pt; border-top: .75pt solid #8b919b; padding-top: 4pt; font-size: 8.5pt; color: #3c424c; break-inside: avoid; }
 """
 
 
-def build(comparison: dict, notes: dict[str, dict], pictures: list[dict]) -> str:
-    """`notes` maps a change's id to {'text', 'hidden'}. `pictures` are
+def build(comparison: dict, notes: dict[str, dict], pictures: list[dict], level: int = 0) -> str:
+    """`notes` maps an area's id, or GENERAL, to {'text', 'hidden'}. `pictures` are
     {'title', 'before', 'after'} with a path or None for each side."""
-    parts = [_head(comparison), _warnings(comparison), _summary(comparison)]
-    parts.append(_repeated(comparison, notes))
-    parts.append(_pictures(pictures))
-    for section in comparison['sections']:
-        entries = [html for html in (_entry(e, notes) for e in section['entries']) if html]
-        if entries:
-            title = section['title'] if section['kind'] != 'setup' else f"Setup: {section['title']}"
-            parts.append(f'<section><h2>{escape(title)}</h2>{"".join(entries)}</section>')
-    if len([p for p in parts[3:] if p]) == 0:
-        parts.append('<p>No changes to report.</p>')
+    summary, caps = comparison['summary'], _LEVELS[level]
+    hidden = {id_ for id_, note in notes.items() if note.get('hidden')}
+    areas = [a for a in summary['areas'] if a['id'] not in hidden]
+    parts = [
+        _head(comparison), _strip(summary), _warnings(comparison), _shop_note(notes),
+        _points(summary, hidden), _check(summary), _areas(areas, notes, summary, caps),
+        _tools(summary, areas, caps), _cad(summary), _pictures(pictures[:caps['pictures']]),
+        _leaves_out(summary, areas),
+    ]
     title = escape(f"Program changes: {comparison['job']}")
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{title}</title>'
             f'<style>{_STYLE}</style></head><body>{"".join(parts)}</body></html>')
 
 
-def version_text(file: dict) -> str:
-    return f"{file['label']} plus unsaved edits" if file.get('unsaved') else file['label']
-
-
 def _head(comparison: dict) -> str:
-    boxes = ''
-    for label, side in (('Before', 'before'), ('After', 'after')):
+    lines = ''
+    for label, side in (('Before', 'before'), ('Now', 'after')):
         file = comparison[side]
-        who = ' · '.join(part for part in (file.get('saved_by'), file.get('saved_on')) if part)
-        name = version_text(file).replace('Your version', 'Current version')
-        boxes += (f'<div><span class="quiet">{label}</span><b>{escape(name)}</b>'
-                  f'{escape(who)}</div>')
-    return (f'<h1>Program changes</h1><div>{escape(comparison["job"])}</div>'
-            f'<div class="versions">{boxes}</div>')
+        text = ', '.join(p for p in (file.get('saved_by'), file.get('saved_on')) if p) or file['label']
+        if file.get('unsaved'):
+            text += ', plus unsaved edits'
+        lines += f'<span class="quiet">{label}:</span> {escape(text)} &nbsp; '
+    return f'<h1>Program changes: {escape(comparison["job"])}</h1><p>{lines}</p>'
+
+
+def minutes(seconds: float | None) -> str:
+    if seconds is None:
+        return 'not known'
+    whole = int(round(seconds))
+    if whole >= 3600:
+        return f'{whole // 3600} h {whole % 3600 // 60:02d} min'
+    return f'{whole // 60}:{whole % 60:02d}'
+
+
+def _strip(summary: dict) -> str:
+    facts = summary['facts']
+    cells = [(name, *facts[key]) for name, key in (
+        ('Operations', 'operations'), ('Tools', 'tools'), ('Setups in Fusion', 'setups'))]
+    cells.append(('Cutting time*, min:s', *(minutes(t) for t in facts['time'])))
+    return '<div class="strip">' + ''.join(
+        f'<div><span class="quiet">{name}</span><b>{a if a == b else f"{a} → {b}"}</b></div>'
+        for name, a, b in cells) + '</div>'
 
 
 def _warnings(comparison: dict) -> str:
-    if not comparison['warnings']:
+    return ('<div class="warn">' + ''.join(f'<p>{escape(text)}</p>' for text in comparison['warnings'])
+            + '</div>') if comparison['warnings'] else ''
+
+
+def _text(notes: dict[str, dict], id_: str) -> str:
+    return (notes.get(id_) or {}).get('text', '').strip()
+
+
+def _shop_note(notes: dict[str, dict]) -> str:
+    text = _text(notes, GENERAL)
+    return f'<div class="shop"><b>From the shop:</b> {escape(text)}</div>' if text else ''
+
+
+def _bullets(items: list[str]) -> str:
+    return '<ul>' + ''.join(f'<li>{item}</li>' for item in items) + '</ul>'
+
+
+def _points(summary: dict, hidden: set[str]) -> str:
+    points = headlines(summary, hidden)
+    if not summary['areas'] and not summary['setup']:
+        points = [*points, ('Program', 'No change was found in the setups and operations.')]
+    return '<h2>Main changes</h2>' + _bullets(
+        [f'<b>{escape(lead)}.</b> {escape(text)}' for lead, text in points]) if points else ''
+
+
+def _check(summary: dict) -> str:
+    return ('<h2>Check before you reuse these</h2>' + _bullets([escape(t) for t in summary['check']])
+            ) if summary['check'] else ''
+
+
+def _weight(area: dict, notes: dict[str, dict]) -> tuple:
+    """What stays when not everything fits. An area with a reason always does."""
+    return (bool(_text(notes, area['id'])), area['status'] != 'changed',
+            abs((area['timeNow'] or 0) - (area['timeBefore'] or 0)))
+
+
+def _more(n: int, one: str, many: str) -> str:
+    return f'and {n} more {one if n == 1 else many}'
+
+
+def _steps(steps: list[dict], most: int, empty: str) -> str:
+    lines = [f'<p>{f"{s["times"]} × " if s["times"] > 1 else ""}{escape(s["method"])}, {escape(s["tool"])}'
+             f'<br><span class="under">{escape(s["figures"])}</span></p>' for s in steps[:most]]
+    if len(steps) > most:
+        lines.append(f'<p><span>{_more(len(steps) - most, "step", "steps")}</span></p>')
+    return ''.join(lines) or f'<p><span class="quiet">{empty}</span></p>'
+
+
+def _areas(areas: list[dict], notes: dict[str, dict], summary: dict, caps: dict) -> str:
+    if not areas:
         return ''
-    return '<div class="warn">' + ''.join(
-        f'<p>{escape(text)}</p>' for text in comparison['warnings']) + '</div>'
+    ranked = sorted(areas, key=lambda a: _weight(a, notes), reverse=True)
+    noted = sum(bool(_text(notes, a['id'])) for a in areas)
+    keep = {a['id'] for a in ranked[:max(caps['areas'], noted)]}
+    body = ''.join(_area(a, notes, caps) for a in areas if a['id'] in keep)
+    dropped = [a['title'] for a in areas if a['id'] not in keep]
+    rest = (f'<p class="under">Also changed, without room here: {escape(", ".join(dropped))}.</p>'
+            if dropped else '')
+    unit = summary['unit']
+    long = 'inches' if unit == 'in' else 'mm'
+    return (f'<h2>What changed, area by area</h2><p class="under">Lengths in {long}, feeds in {unit}/min. “Deep” is the '
+            'maximum stepdown, “wide” the optimal load, “stock” the stock left on. Sides are named by the '
+            'axes of the model. Names in quotes are the operations in Fusion now.</p>'
+            '<table class="areas"><colgroup><col class="what"><col class="old"><col></colgroup>'
+            f'<thead><tr><th>Area</th><th>Before</th><th>Now</th></tr></thead>{body}</table>{rest}')
 
 
-def summary_lines(counts: dict) -> list[str]:
-    def line(n: int, one: str, many: str) -> str:
-        return f'{n} {one if n == 1 else many}'
+def _area(area: dict, notes: dict[str, dict], caps: dict) -> str:
+    names = ', '.join(f'“{n}”' for n in area['names'][:4])
+    if len(area['names']) > 4:
+        names += f' {_more(len(area["names"]) - 4, "", "").strip()}'
+    likely = '' if area['sure'] else ' <span class="quiet">(likely)</span>'
+    time = ''
+    if area['timeNow'] is not None and area['timeBefore'] is not None:
+        time = f'<br>Cutting time {minutes(area["timeBefore"])} → {minutes(area["timeNow"])}'
+    elif area['timeNow'] is not None and not area['before']:
+        time = f'<br>Cutting time {minutes(area["timeNow"])}'
+    also = area['also'][:caps['also']]
+    if len(area['also']) > len(also):
+        also.append(_more(len(area['also']) - len(also), 'edit', 'edits'))
+    under = f'<tr><td class="under" colspan="3">Also: {escape("; ".join(also))}.</td></tr>' if also else ''
+    reason = _text(notes, area['id'])
+    if reason:
+        under += f'<tr><td colspan="3"><div class="why"><b>Why:</b> {escape(reason)}</div></td></tr>'
+    return (f'<tbody><tr><td><span class="tag {area["status"]}">{_TAGS[area["status"]]}</span>{likely}<br>'
+            f'<b>{escape(area["title"])}</b><div class="under">{escape(names)}{time}</div></td>'
+            f'<td>{_steps(area["before"], caps["steps"], "not there before")}</td>'
+            f'<td class="now">{_steps(area["now"], caps["steps"], "no operation found")}</td></tr>{under}</tbody>')
+
+
+def _tools(summary: dict, areas: list[dict], caps: dict) -> str:
+    found, shown = summary['tools'], {a['title'] for a in areas}
+    rows = [r for r in found['now'] if r['status'] != 'kept' or r['note']]
+    if not rows and not found['gone']:
+        return ''
+    body = ''
+    for row in rows[:caps['tools']]:
+        used = ', '.join(t for t in row['used'] if t in shown)
+        state = {'new': 'New', 'changed': 'Changed'}.get(row['status'], 'Renumbered')
+        note = f'{state}: {row["note"]}' if row['note'] else state
+        body += (f'<tr><td><b>{escape(row["number"])}</b> {escape(row["cutter"])}</td>'
+                 f'<td>{escape(row["holder"])}</td><td>{escape(used)}</td><td>{escape(note)}</td></tr>')
+    rest = [r['number'] for r in rows[caps['tools']:]]
+    text = f'<p class="under">Also new or changed: {escape(", ".join(rest))}.</p>' if rest else ''
+    same = len(found['now']) - len(rows)
+    if same:
+        text += f'<p class="under">{same} other tool{" is" if same == 1 else "s are"} as before.</p>'
+    if found['gone']:
+        text += f'<p class="under"><b>No longer used:</b> {escape(", ".join(found["gone"]))}.</p>'
+    table = ('<table class="tools"><colgroup><col style="width:26%"><col style="width:23%"><col><col style="width:20%">'
+             '</colgroup><thead><tr><th>Tool now</th><th>Holder, stickout</th><th>Used for</th><th>Compared with before</th>'
+             f'</tr></thead><tbody style="break-inside:auto">{body}</tbody></table>') if body else ''
+    return f'<h2>Tools</h2>{table}{text}'
+
+
+def _cad(summary: dict) -> str:
+    cad = summary['cad']
+    if not (cad['part'] or cad['other'] or cad['dimensions'] or cad['features']):
+        return ''
     lines = []
-    if counts['operationsChanged']:
-        lines.append(line(counts['operationsChanged'], 'operation edited', 'operations edited'))
-    if counts['operationsAdded']:
-        lines.append(line(counts['operationsAdded'], 'operation added', 'operations added'))
-    if counts['operationsRemoved']:
-        lines.append(line(counts['operationsRemoved'], 'operation removed', 'operations removed'))
-    if counts['operationsFollowed']:
-        lines.append(line(counts['operationsFollowed'], 'operation changed only as a result',
-                          'operations changed only as a result'))
-    if counts['tools']:
-        lines.append(line(counts['tools'], 'tool changed', 'tools changed'))
-    if counts['cad']:
-        lines.append(line(counts['cad'], 'CAD change', 'CAD changes'))
-    return lines
-
-
-def _summary(comparison: dict) -> str:
-    lines = summary_lines(comparison['counts'])
-    return f'<p><b>{escape(" · ".join(lines))}</b></p>' if lines else ''
-
-
-def _note(notes: dict[str, dict], id_: str) -> str:
-    text = (notes.get(id_) or {}).get('text', '').strip()
-    return f'<div class="note"><b>Why:</b> {escape(text)}</div>' if text else ''
-
-
-def _hidden(notes: dict[str, dict], id_: str) -> bool:
-    return bool((notes.get(id_) or {}).get('hidden'))
-
-
-def _row(label: str, before: str, after: str, note: str = '', extra: str = '') -> str:
-    row = (f'<tr><td>{escape(label)}{extra}</td><td>{escape(before)}</td>'
-           f'<td class="new">{escape(after)}</td></tr>')
-    return row + (f'<tr><td class="why" colspan="3">{note}</td></tr>' if note else '')
-
-
-def _table(rows: str) -> str:
-    return ('<table><colgroup><col class="what"><col><col></colgroup><thead><tr><th>What</th>'
-            f'<th>Before</th><th>After</th></tr></thead><tbody>{rows}</tbody></table>')
-
-
-def _repeated(comparison: dict, notes: dict[str, dict]) -> str:
-    rows = ''
-    for group in comparison['repeated']:
-        if _hidden(notes, group['id']):
-            continue
-        names = escape(', '.join(group['operations']))
-        extra = f'<br><span class="quiet">{len(group["operations"])} operations: {names}</span>'
-        rows += _row(group['label'], group['before'], group['after'],
-                     _note(notes, group['id']), extra)
-    if not rows:
-        return ''
-    return f'<section><h2>Same edit on several operations</h2>{_table(rows)}</section>'
-
-
-def _entry(entry: dict, notes: dict[str, dict]) -> str:
-    if _hidden(notes, entry['id']):
-        return ''
-    lines = [line for line in entry['changes'] if not _hidden(notes, line['id'])]
-    if entry['kind'] == 'changed' and entry['changes'] and not lines:
-        return ''   # every edit in it was hidden, so what followed goes too
-    tag = _KINDS.get(entry['kind'], '')
-    head = f'<h3>{escape(entry["title"])}</h3>'
-    if tag:
-        head += f'<span class="tag {entry["kind"]}">{tag}</span>'
-    if entry['detail']:
-        head += f'<span class="quiet">{escape(entry["detail"])}</span>'
-    body = _note(notes, entry['id'])
-    if lines:
-        body += _table(''.join(_row(l['label'], l['before'], l['after'], _note(notes, l['id']))
-                               for l in lines))
-    if entry['follows']:
-        if entry['kind'] == 'added':
-            text = '; '.join(f"{l['label']}: {l['after']}" for l in entry['follows'])
-            body += f'<div class="follows"><p>Settings that are not Fusion\'s defaults</p>{escape(text)}</div>'
-        else:
-            text = '; '.join(f"{l['label']}: {l['before']} → {l['after']}" for l in entry['follows'])
-            body += f'<div class="follows"><p>Changed as a result</p>{escape(text)}</div>'
-    return f'<div class="entry"><div class="head">{head}</div>{body}</div>'
+    if cad['part']:
+        lines.append(f'<b>The part itself changed:</b> {escape(", ".join(cad["part"][:6]))}.')
+    elif cad['known']:
+        lines.append('The finished part model has the same size, volume and faces as before.')
+    if cad['other']:
+        lines.append(f'Changed around the part (fixture, stock or helper geometry): '
+                     f'{escape(", ".join(cad["other"][:6]))}.')
+    if cad['dimensions']:
+        shown = '; '.join(f'{d["label"]} {d["before"]} → {d["after"]}' for d in cad['dimensions'][:6])
+        rest = len(cad['dimensions']) - 6
+        lines.append(f'Dimensions: {escape(shown)}{f"; {_more(rest, "", "").strip()}" if rest > 0 else ""}.')
+    return f'<h2>CAD</h2>{_bullets(lines)}'
 
 
 def _pictures(pictures: list[dict]) -> str:
     blocks = ''
     for pair in pictures:
         figures = ''
-        for side, label in (('before', 'Before'), ('after', 'After')):
+        for side, label in (('before', 'before'), ('after', 'now')):
             path = pair.get(side)
             if path and Path(path).exists():
                 data = base64.b64encode(Path(path).read_bytes()).decode('ascii')
                 figures += (f'<figure><img alt="{label}" src="data:image/png;base64,{data}">'
-                            f'<figcaption>{label}</figcaption></figure>')
+                            f'<figcaption>{escape(pair["title"])}, {label}</figcaption></figure>')
             else:
-                figures += f'<figure><figcaption>{label}: not in this version</figcaption></figure>'
-        blocks += f'<h3>{escape(pair["title"])}</h3><div class="pictures">{figures}</div>'
-    return f'<section><h2>Before and after</h2>{blocks}</section>' if blocks else ''
+                figures += f'<figure><figcaption>{escape(pair["title"])}, {label}: no picture</figcaption></figure>'
+        blocks += f'<div class="pictures">{figures}</div>'
+    return blocks
+
+
+def _leaves_out(summary: dict, areas: list[dict]) -> str:
+    text = ('This is a summary; the Fusion file has the details. ')
+    if summary['edited']:
+        text += (f'{summary["edited"]} operation{" that is" if summary["edited"] == 1 else "s that are"} in both '
+                 f'versions differ in {summary["edits"]} settings and results in all, such as lead-ins and '
+                 'clearances, and only the main ones are shown. ')
+    if any(a['status'] in ('replaced', 'gone', 'new') for a in areas):
+        text += ('Fusion does not record what replaced what: it was worked out from where the operations '
+                 'cut, and “likely” marks a less certain match. ')
+    text += ('Toolpaths were not compared move by move. Reasons are given only where somebody typed one. '
+             '* Fusion\'s cutting time at feed, without rapids and tool changes.')
+    return f'<p class="leaves">{escape(text)}</p>'
+
+
+def summary_lines(comparison: dict) -> list[str]:
+    """For the palette: 'Operations 20 → 38'."""
+    facts = comparison['summary']['facts']
+    lines = [f'{name} {a}' if a == b else f'{name} {a} → {b}' for name, (a, b) in (
+        ('Operations', facts['operations']), ('Tools', facts['tools']), ('Setups', facts['setups']))]
+    if None not in facts['time']:
+        lines.append(f'Cutting time {" → ".join(dict.fromkeys(minutes(t) for t in facts["time"]))}')
+    return lines
