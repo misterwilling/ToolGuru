@@ -330,14 +330,23 @@ def test_a_name_that_fits_the_turned_work_axes_is_no_warning():
     new = in_axes(TURNED, op(1, 'Flat Z+', 'flat', 1, axis=DOWN), op(2, 'Rough Z-', 'adaptive', 2, axis=DOWN))
     result = compare.compare(old, new)['summary']
     assert told(result) == ['Names that no longer fit: “Rough Z-” cuts from work +Z.']
-    assert result['axes'] == ('Sides in this report are the model’s. In the work axes now, model −Z is +Z.')
+    assert result['axes'] == ('Sides in this report are the model’s. In the work axes now, '
+                              'model +Y is work −Y, model +Z is work −Z.')
     assert compare.compare(old, old)['summary']['axes'] == ''
 
 
-@pytest.mark.parametrize('bottom, past, short', [(-1.0, 0, True), (-2.0, 0, False), (-2.1, 0.1, False), (-1.8, 0, False)])
+@pytest.mark.parametrize('bottom, past, short', [(-1.0, 0, 0.5), (-2.0, 0, 0), (-2.1, 0.1, 0), (-1.8, 0, 0.1)])
 def test_a_drill_that_stops_inside_the_hole_is_not_through(bottom, past, short):
     drill = op(1, 'Hole', 'drill', 3, [HOLE])
     drill['settings'].update({'bottomHeight_value': {'v': bottom}, 'breakThroughDepth': {'v': past},
                               'drillTipThroughBottom': {'v': bool(past)}})
     record = {'op': drill, 'axis': '+Z', 'wcs': STRAIGHT}
-    assert summary._part_way(record, HOLE, 2) is short
+    assert summary._short_by(record, HOLE, 2) == pytest.approx(short)
+
+
+def test_a_cutter_that_only_got_another_number_says_so_in_both_lists(monkeypatch):
+    for n in (91, 92):
+        monkeypatch.setitem(TOOLS, str(n), {**cutter(n, 'drill', 0.2), 'product-id': 'D5'})
+    result = summed([op(1, 'Hole', 'drill', 91, [HOLE])], [op(1, 'Hole', 'drill', 92, [HOLE])])
+    assert [(t['number'], t['now']) for t in result['tools']['gone']] == [('T91', 'T92')]
+    assert result['tools']['now'][0]['note'] == 'the same cutter as T91 before'

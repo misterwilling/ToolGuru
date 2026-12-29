@@ -198,7 +198,7 @@ def _span(numbers: list[float], text: Callable[[float], str]) -> str:
 def _path(record: dict) -> dict:
     """What a picture of the operation needs."""
     op = record['op']
-    return {'id': op['id'], 'axis': op.get('axis'), 'boxes': record['place'],
+    return {'id': op['id'], 'setup': record['setup'], 'axis': op.get('axis'), 'boxes': record['place'],
             'state': (op.get('toolpath') or {}).get('state', 'none')}
 
 
@@ -219,21 +219,26 @@ def _hole(record: dict) -> dict:
                  ) if (record['op']['settings'].get('useStockToLeave') or {}).get('v') is True else 0
         made = (wide[-1] - 2 * stock) * 10 if wide else None
     box, along = (record['place'] or [None])[0], 'XYZ'.find(axis[1:]) if len(axis) == 2 else -1
-    part_way = made is not None and _part_way(record, box, along)
+    short = _short_by(record, box, along) if made is not None else None
     spot = (record['op']['settings'].get('toChamferDiameter') or {})
-    return {'partWay': part_way, 'spot': spot['v'] * 10 if spot.get('s') and isinstance(
+    # A sloped edge makes the box longer than the hole, so a little short says nothing.
+    return {'partWay': short is not None and short > 0.15, 'through': short is not None and short < 0.005,
+            'spot': spot['v'] * 10 if spot.get('s') and isinstance(
                 spot.get('v'), (int, float)) and record.get('spot') else None,
             'method': _method(record).split(',')[0], 'tool': size, 'hole': made,
             'radius': (geometry.get('RE') or 0) * factor, 'tip': geometry.get('SIG')}
 
 
-def _part_way(record: dict, box: list[float] | None, along: int) -> bool:
-    """Whether a drill clearly stops inside the hole that was picked for it. Heights are
+def _short_by(record: dict, box: list[float] | None, along: int) -> float | None:
+    """How much of the hole that was picked for it a drill leaves, 0 to 1. Heights are
     measured along the tool from the work origin."""
     op, wcs = record['op'], record.get('wcs')
     bottom = _height(op, 'bottomHeight')
     if op['strategy'] != 'drill' or not box or along < 0 or not wcs or bottom is None:
-        return False
+        return None
+    long = box[along + 3] - box[along]
+    if long < 0.01:
+        return None
     origin, up = wcs[4 * along + 3], record['axis'][0] == '+'
     exit_ = box[along] - origin if up else origin - box[along + 3]
 
@@ -241,8 +246,7 @@ def _part_way(record: dict, box: list[float] | None, along: int) -> bool:
         return (op['settings'].get(name) or {}).get('v')
     past = value('breakThroughDepth') if value('drillTipThroughBottom') is True else 0
     reach = bottom - (past if isinstance(past, (int, float)) else 0)
-    # A sloped edge makes the box longer than the hole, so a little short is no news.
-    return reach - exit_ > 0.15 * (box[along + 3] - box[along]) > 0.0015
+    return max(reach - exit_, 0.0) / long
 
 
 def _work_side(record: dict, axis: str = '') -> str:
@@ -261,17 +265,16 @@ def _axes_note(records: list[dict]) -> str:
     """The sides in the report are the model's, which can be turned in the work offset."""
     found: dict[str, list[str]] = {}
     for r in records:
-        if r['side'] == 'after' and (work := _work_side(r)):
-            found.setdefault(f"{r['axis']} is {work}", [])
-            if r['setup'] not in found[f"{r['axis']} is {work}"]:
-                found[f"{r['axis']} is {work}"].append(r['setup'])
-    if all(text[:2] == text[-2:] for text in found):
+        if r['side'] == 'after':
+            turned = [f'model {axis} is work {work}' for axis in ('+X', '+Y', '+Z')
+                      if (work := _work_side(r, axis)) and work != axis]
+            setups = found.setdefault(', '.join(turned), [])
+            if r['setup'] not in setups:
+                setups.append(r['setup'])
+    if not any(found):
         return ''
-    setups = {r['setup'] for r in records if r['side'] == 'after'}
-    clear = len({text[:2] for text in found}) == len(found)
-    return ('Sides in this report are the model\u2019s. In the work axes now, ' + ', '.join(
-        f'model {text}' + ('' if clear or set(names) == setups else f' ({", ".join(names)})')
-        for text, names in sorted(found.items())) + '.')
+    texts = [text + (f' ({", ".join(names)})' if len(found) > 1 else '') for text, names in found.items() if text]
+    return f'Sides in this report are the model’s. In the work axes now, {"; ".join(texts)}.'
 
 
 def _edge_steps(records: list[dict], side: _Side) -> list[dict]:
@@ -449,7 +452,7 @@ def _shift(before: list[dict], after: list[dict], side: _Side) -> str:
     if any(abs(f[k] - found[0][k]) > 0.03 for f in found for k in range(3)):
         return ''
     mean = [sum(f[k] for f in found) / len(found) for k in range(3)]
-    parts = [f'{side.cm(abs(v))} {side.unit} toward {"+" if v > 0 else "−"}{name}'
+    parts = [f'{side.cm(abs(v))} {side.unit} toward model {"+" if v > 0 else "−"}{name}'
              for name, v in zip('XYZ', mean) if abs(v) > 0.03]
     return f'the hole{"" if len(new) == 1 else "s"} moved {" and ".join(parts)}' if parts else ''
 
@@ -654,7 +657,7 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict], before: dic
         if was and now and not was & now:
             ids = [p['id'] for s in area['now'] for p in s['paths']]
             sides_told |= set(ids)
-            text = f'now cut from {" and ".join(sorted(now))} (was {" and ".join(sorted(was))})'
+            text = f'now cut from the model’s {" and ".join(sorted(now))} side (was {" and ".join(sorted(was))})'
             opposite.setdefault(text, []).append((area['title'], [by_id[i] for i in ids]))
     for text, about in opposite.items():
         add(f'{_listed([title for title, _ in about], 6)}: {text}.', [r for _, rs in about for r in rs])
@@ -818,7 +821,7 @@ def _tools(old: list[dict], new: list[dict], found: list[dict]) -> dict:
                 out.setdefault((number(r['tool']), cutter(r['tool'])), r['tool'])
         return out
     was, now = table(old), table(new)
-    rows = []
+    rows, renumbered = [], {}
     for key, tool in now.items():
         geometry = tool.get('geometry') or {}
         unit = 'in' if tool.get('unit') == 'inches' else 'mm'
@@ -840,6 +843,7 @@ def _tools(old: list[dict], new: list[dict], found: list[dict]) -> dict:
                         None)
             if twin:
                 status, note = 'kept', f'the same cutter as {number(twin)} before'
+                renumbered[(number(twin), cutter(twin))] = key[0]
         users = {r['op']['name'] for r in new
                  if (number(r['tool']), cutter(r['tool'])) == key}
         rows.append({
@@ -854,7 +858,7 @@ def _tools(old: list[dict], new: list[dict], found: list[dict]) -> dict:
     rows.sort(key=lambda r: (r['status'] == 'kept' and not r['note'], int(r['number'][1:] or 0)
                              if r['number'][1:].isdigit() else 0))
     return {'now': rows, 'gone': [
-        {'number': n, 'cutter': c, 'used': [a['title'] for a in found
+        {'number': n, 'cutter': c, 'now': renumbered.get((n, c), ''), 'used': [a['title'] for a in found
                                             if f'{n} {c}'.strip() in a['facts']['before']['numbered']]}
         for n, c in sorted(was, key=lambda key: by_number(key[0])) if (n, c) not in now]}
 

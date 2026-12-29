@@ -405,6 +405,7 @@ def _side(area: dict, side: str, pictures: dict[str, dict], draw: dict[str, str]
     if not steps:
         return (f'<div class="side{" now" if now else ""}"><div class="label">{label}</div>'
                 f'<div class="step empty" style="width:calc(var(--size) * .6)">{_nothing(area, now)}</div></div>')
+    first = steps[0]['paths'][0]['setup'] if steps[0]['paths'] else ''
     kept = [_same(step, area['before']) for step in steps] if now else []
     axes = list(dict.fromkeys(axis for s in steps for axis in s['sides']))
     if len(axes) == 1 and len({axis for s in area['before'] + area['now'] for axis in s['sides']}) > 1:
@@ -420,6 +421,9 @@ def _side(area: dict, side: str, pictures: dict[str, dict], draw: dict[str, str]
         if now and kept[n] and step['method'] not in [s['method'] for s in kept[n]]:
             method = f'<em>{method}</em>'
         where = f'<span>from {escape(" and ".join(step["sides"]))}</span>' if len(axes) > 1 and step['sides'] else ''
+        away = [x for x in dict.fromkeys(p['setup'] for p in step['paths']) if x != first] if now else []
+        if away:
+            where += f'<span>in {escape(", ".join(away))}</span>'
         out += (f'<div class="step">{picture}<b>{mark}{times}{method}, {escape(step["tool"])}</b>'
                 f'<span>{_figures(step, kept[n] if now else [])}</span>{where}</div>')
     left = len(steps) - caps['steps']
@@ -535,6 +539,9 @@ def _tools(summary: dict, areas: list[dict]) -> str:
         return ''.join(f'<span class="use {a["group"]}"><span class="number">{a["number"]}</span> {escape(a["title"])}</span> '
                        for t in row['used'] if (a := by_title.get(t)))
 
+    def now_as(other: str) -> str:
+        return f', <b>now {escape(other)}</b>' if other else ''
+
     def compared(note: str) -> str:
         return f'<b>{escape(note[:1].upper() + note[1:])}</b>' if note else 'New'
     rows = [r for r in found['now'] if (r['status'] != 'kept' or r['note'])
@@ -551,7 +558,7 @@ def _tools(summary: dict, areas: list[dict]) -> str:
                 f'</tr></thead><tbody>{body}</tbody></table>')
     gone = [r for r in found['gone'] if not r['used'] or by_title.keys() & set(r['used'])]
     if gone:
-        body = ''.join(f'<tr><td><b>{escape(r["number"])}</b></td><td>{escape(r["cutter"])}</td><td>{used(r)}</td></tr>'
+        body = ''.join(f'<tr><td><b>{escape(r["number"])}</b></td><td>{escape(r["cutter"])}{now_as(r["now"])}</td><td>{used(r)}</td></tr>'
                        for r in gone)
         widths = ''.join(f'<col style="width:{w}%">' for w in (8, 24, 68))
         out += (f'{_band("Tools no longer used", f"{len(gone)} tools")}<table class="tools"><colgroup>{widths}</colgroup>'

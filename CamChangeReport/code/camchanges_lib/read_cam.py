@@ -63,7 +63,9 @@ def read(cam: adsk.cam.CAM, reader: Reader) -> tuple[list[dict], dict[str, dict]
             # Only when the stock is a body of the design; other stock has no place to ask for.
             'stock': _box_around(items(quiet(lambda: setup.stockSolids))),
             'machine': ' '.join(p for p in (machine.vendor, machine.model) if p) if machine else '',
-            'wcs': [round(v, 7) for v in frame] if frame else None,
+            # The origin is in mm here, unlike every other length in Fusion's API.
+            'wcs': [round(v / 10 if k in (3, 7, 11) else v, 7) for k, v in enumerate(frame)]
+            if frame else None,
             'operations': operations,
         })
     return setups, tool_table

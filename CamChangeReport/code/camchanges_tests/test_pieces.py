@@ -288,7 +288,7 @@ def test_failed_pictures_do_not_stop_the_report(home, monkeypatch):
 
 def _step(id_, box, axis=(0, 0, 1), state='valid', **more):
     return {'method': 'Contour', 'tool': '1/2 in flat', 'figures': 'F100', 'times': 1, 'sides': ['+Z'], 'cutters': ['T1'],
-            'paths': [{'id': id_, 'axis': list(axis), 'state': state, 'boxes': [box]}], **more}
+            'paths': [{'id': id_, 'setup': 'Setup1', 'axis': list(axis), 'state': state, 'boxes': [box]}], **more}
 
 
 def _plan(*areas, part=(), **setup):
@@ -437,6 +437,13 @@ def test_a_wide_step_before_a_narrow_one_does_not_go_through():
     assert 'both ends</text>' in first and 'the rest</text>' in rest
     [top] = drawings.steps([{**wide, 'both': False}, _made('Drill', 6, 6.0)], 8.0)[:1]
     assert 'not through</text>' in top
+
+
+def test_a_drilled_hole_says_whether_it_goes_through():
+    drill = _made('Drill', 5, 5.0)
+    assert 'not through</text>' in drawings.steps([{**drill, 'partWay': True}], 5.0)[0]
+    assert '(0.197 in), through</text>' in drawings.steps([{**drill, 'through': True}], 5.0)[0]
+    assert 'through' not in drawings.steps([drill], 5.0)[0]
 
 
 def test_a_hole_whose_size_is_not_known_says_so():

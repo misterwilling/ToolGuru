@@ -106,7 +106,8 @@ def operation(id_, name, parameters, tool=None, *, strategy='adaptive', suppress
 
 
 def setup(id_, name, children, parameters=(), origin=(0, 0, 0), models=()):
-    matrix = [1, 0, 0, origin[0], 0, 1, 0, origin[1], 0, 0, 1, origin[2], 0, 0, 0, 1]
+    x, y, z = (v * 10 for v in origin)   # given in cm; Fusion has it in mm here
+    matrix = [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1]
     return Thing(
         'adsk::cam::Setup', operationId=id_, name=name, isSuppressed=False, isOptional=False,
         isProtected=False, notes='', parameters=Collection(parameters),

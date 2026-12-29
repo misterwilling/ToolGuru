@@ -29,6 +29,8 @@ def steps(found: list[dict], widest: float) -> list[str]:
             ', the rest' if size and hole[0] > size + 0.02 else '')
         if step.get('partWay'):
             words = ', not through'
+        elif step.get('through') and not short:
+            words = ', through'
         out.append(_draw(step, hole, new, _WIDEST / widest if widest else 0, words))
         hole = new
     return out
