@@ -22,11 +22,13 @@ def steps(found: list[dict], widest: float) -> list[str]:
     for n, step in enumerate(found):
         size = step['hole'] or 0
         # A later step that cuts a smaller hole shows that this one does not go through.
-        short = any(0 < (s['hole'] or 0) < size - 0.02 for s in found[n + 1:])
-        cut = (size, 0.0 if short else size, size if step.get('both') or not short else 0.0)
+        short = any(0 < (s['hole'] or 0) < size - 0.02 for s in found[n + 1:]) or step.get('partWay', False)
+        cut = (size, size if step.get('partWay') else 0.0 if short else size, size if step.get('both') or not short else 0.0)
         new = tuple(max(a, b) for a, b in zip(hole, cut))
         words = (', both ends' if step.get('both') else ', not through') if short else (
             ', the rest' if size and hole[0] > size + 0.02 else '')
+        if step.get('partWay'):
+            words = ', not through'
         out.append(_draw(step, hole, new, _WIDEST / widest if widest else 0, words))
         hole = new
     return out
@@ -47,6 +49,8 @@ def _draw(step: dict, before: tuple, after: tuple, scale: float, words: str) -> 
     if step['hole'] is None:
         parts = _pointed(step, old, tool)
         text = 'countersink' if step['method'] == 'Countersink' else 'spot'
+        if step.get('spot'):
+            text += f' Ø {_plain(step["spot"], 2)} mm ({_plain(step["spot"] / 25.4, 3)} in)'
         if not step['tool'] or step['method'] not in ('Spot', 'Countersink'):
             text = 'hole size not known'
     else:

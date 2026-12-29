@@ -282,7 +282,16 @@ def _origin(context: _Context, entry: dict, old: list | None, new: list | None) 
                                       'as before', f'moved by {text}'))
     if any(abs(new[k] - old[k]) > 1e-6 for k in (0, 1, 2, 4, 5, 6, 8, 9, 10)):
         entry['follows'].append(_line(entry['id'], 'orientation', 'Work axis directions',
-                                      'as before', 'turned'))
+                                      'as before', _turn(old, new)))
+
+
+def _turn(old: list, new: list) -> str:
+    """'work axes turned 180° about Z', where it is about one of the model's axes."""
+    # Both are rotations, so new x old^T is the turn from one to the other.
+    turn = [[sum(new[4 * i + k] * old[4 * j + k] for k in range(3)) for j in range(3)] for i in range(3)]
+    angle = math.degrees(math.acos(max(-1.0, min(1.0, (sum(turn[k][k] for k in range(3)) - 1) / 2))))
+    about = [k for k in range(3) if abs(turn[k][k] - 1) < 1e-6]
+    return f'work axes turned {angle:.0f}° about the model\'s {"XYZ"[about[0]]}' if len(about) == 1 else 'turned'
 
 
 def _operation(context: _Context, old: dict, new: dict, moved: bool, from_setup: str) -> dict:

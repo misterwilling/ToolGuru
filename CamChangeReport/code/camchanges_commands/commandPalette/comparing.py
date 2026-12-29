@@ -62,7 +62,7 @@ class Comparing:
     def result_pictures(self) -> dict[str, dict]:
         """By the id of the shot: a file, or in words why there is none."""
         return {shot['id']: {'path': self.taken.get(shot['id'], ''), 'missing': shot['missing'],
-                             'marks': shot['marks'], 'seen': shot['seen'], 'lines': shot['lines']} for shot in self.plan}
+                             'marks': shot['marks'], 'seen': shot['seen'], 'lines': shot['lines'], 'cut': bool(shot['cut'])} for shot in self.plan}
 
     def clean_up(self) -> None:
         """Close what was opened for this. Never saves."""

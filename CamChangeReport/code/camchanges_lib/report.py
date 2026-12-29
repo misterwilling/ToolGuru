@@ -57,7 +57,7 @@ h1 { font-size: 18pt; line-height: 1.1; overflow-wrap: anywhere; }
 .band { display: flex; justify-content: space-between; align-items: baseline; background: var(--main); color: #fff; padding: 3pt 8pt; margin: 9pt 0 5pt; break-after: avoid; }
 .band h2 { font-size: 12pt; } .band span { font-size: 8.5pt; }
 .watch { border: 1.25pt solid #c0261c; border-left-width: 7pt; background: #fdf1f0; padding: 5pt 9pt; margin-top: 8pt; break-inside: avoid; }
-.watch h2 { font-size: 11.5pt; margin: 0 0 3pt; color: #a01d15; } .watch ul { margin: 0; padding-left: 11pt; } .watch li { margin-bottom: 2.5pt; }
+.watch h2 { font-size: 11.5pt; margin: 0 0 3pt; color: #a01d15; } .watch ul { margin: 0; padding-left: 11pt; } .watch li { margin-bottom: 1.5pt; } .watch { font-size: 8.7pt; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 thead { display: table-header-group; } tr { break-inside: avoid; }
 th { font-size: 7.5pt; text-align: left; color: #555c67; font-weight: normal; padding: 0 6pt 2pt 4pt; border-bottom: 1pt solid #1d3550; }
@@ -75,7 +75,8 @@ td { padding: 1.5pt 6pt 1.5pt 4pt; border-bottom: .5pt solid #cfd3d9; vertical-a
 .title h3 { font-size: 11pt; } .title .sum { margin-left: auto; font-size: 8.5pt; }
 .sides { display: flex; gap: 4pt; flex-wrap: wrap; }
 .side { background: var(--old-soft); border-top: 1.5pt solid var(--old); padding: 1.5pt 3pt 3pt; }
-.side.now { background: var(--new-soft); border-color: var(--new); }
+.side { outline: .75pt dashed var(--old); outline-offset: -.75pt; }
+.side.now { flex: 1 1 auto; background: var(--new-soft); border-color: var(--new); outline: .75pt solid var(--new); }
 .label { font-size: 7.5pt; font-weight: bold; text-transform: uppercase; color: var(--old); margin-bottom: 1.5pt; } .now > .label { color: var(--new); }
 .from { background: #ffe9a8; color: #15181d; padding: 0 3pt; text-transform: none; }
 .steps { display: flex; gap: 4pt; flex-wrap: wrap; }
@@ -89,13 +90,14 @@ td { padding: 1.5pt 6pt 1.5pt 4pt; border-bottom: .5pt solid #cfd3d9; vertical-a
 .empty { display: flex; align-items: center; justify-content: center; text-align: center; color: #555c67; font-size: 7.5pt; padding: 12pt 4pt 4pt; }
 .step b, .step span { display: block; } .step b { font-size: 8.3pt; margin-top: 2pt; } .step span { font-size: 7.6pt; color: #3c424c; }
 .step u { text-decoration: none; font-size: 7pt; font-weight: bold; color: var(--new); text-transform: uppercase; }
-.step em { font-style: normal; font-weight: bold; color: #15181d; background: #ffe9a8; }
+.step em { font-style: normal; font-weight: bold; color: #15181d; background: #ffe9a8; text-decoration: underline; }
 .why { border-left: 3pt solid var(--main); background: var(--soft); padding: 2pt 4pt 2pt 6pt; margin-top: 4pt; font-size: 9.5pt; white-space: pre-wrap; overflow-wrap: anywhere; }
 .maps { display: flex; gap: 8pt; align-items: center; break-inside: avoid; margin-bottom: 7pt; }
 .map { position: relative; width: 78mm; aspect-ratio: 4 / 3; border: .75pt solid #8b919b; flex: none; overflow: hidden; }
 .map img { width: 100%; height: 100%; display: block; } .map p { position: absolute; left: 0; top: 0; background: var(--main); color: #fff; font-size: 8pt; font-weight: bold; padding: 1pt 5pt; } .map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cad { display: flex; gap: 8pt; --size: 60mm; break-inside: avoid; margin: 6pt 0 0; }
-.tools td { padding: 2.5pt 6pt 2.5pt 4pt; } .tools tr:nth-child(even) td { background: #f3f6f9; }
+.run { margin-top: 7pt; font-size: 8.5pt; line-height: 1.7; break-inside: avoid; } .run .number, .watch .number { min-width: 11pt; height: 11pt; line-height: 11pt; font-size: 7pt; }
+.tools td { padding: 2.2pt 6pt 2.5pt 4pt; } .tools tr:nth-child(even) td { background: #f3f6f9; }
 .tools .number { min-width: 11pt; height: 11pt; line-height: 11pt; font-size: 7pt; } .tools span.use { white-space: nowrap; margin-right: 5pt; }
 .last { break-inside: avoid; }
 .end { font-size: 7.5pt; color: #3c424c; border-top: .75pt solid #8b919b; margin-top: 8pt; padding-top: 3pt; break-inside: avoid; }
@@ -118,7 +120,7 @@ def build(comparison: dict, notes: dict[str, dict], pictures: dict[str, dict], l
     parts = [
         _head(comparison), _strip(summary), _warnings(comparison), _shop_note(notes),
         _points(summary, hidden), _cad_pictures(pictures), _table(areas),
-        _check(summary), _cards(areas, pictures, summary, caps), _tools(summary, areas),
+        _check(summary, areas), _cards(areas, pictures, summary, caps), _order(summary, areas), _tools(summary, areas),
         _end(summary, areas, bool(pictures)),
     ]
     title = escape(f"Program changes: {comparison['job']}")
@@ -176,7 +178,7 @@ def _shop_note(notes: dict[str, dict]) -> str:
 def _points(summary: dict, hidden: set[str]) -> str:
     """What the table of areas does not show by itself."""
     points = [(lead, text) for lead, text in headlines(summary, hidden)
-              if lead in ('Part', 'Setup', 'Finishing', 'Holes')]
+              if lead in ('Part', 'Setup')]
     cad = summary['cad']
     around = ', '.join(cad['other'][:4]) + (', and more' if len(cad['other']) > 4 else '')
     sizes = '; '.join(f'{d["label"].split(" (")[0]} {d["before"]} → {d["after"]}'
@@ -230,7 +232,7 @@ def _table(areas: list[dict]) -> str:
         old, new = _count(a['before']), _count(a['now'])
         rows += (
             f'<tr class="{a["group"]}"><td><span class="number">{a["number"]}</span></td><td><b>{escape(a["title"])}</b>{_tag(a)}</td>'
-            f'<td>{escape(" + ".join(_cutters(a["before"]))) or "<span class=quiet>not cut before</span>"}</td>'
+            f'<td>{escape(" + ".join(_cutters(a["before"]))) or "<span class=quiet>no separate step</span>"}</td>'
             f'<td><b>{escape(" + ".join(_cutters(a["now"]))) or "not cut now"}</b></td>'
             f'<td>{old if old == new else f"{old} → <b>{new}</b>"}</td>'
             f'<td><div class="times"><span>{time(a, "before", "timeBefore")}</span><b>{time(a, "now", "timeNow")}</b></div>'
@@ -239,14 +241,36 @@ def _table(areas: list[dict]) -> str:
     more = f'<p class="small">Also changed: {escape(", ".join(a["title"] for a in rest))}.</p>' if rest else ''
     widths = ''.join(f'<col style="width:{w}%">' for w in (5, 19, 26, 28, 7, 15))
     return (f'{_band("At a glance")}<table class="glance"><colgroup>{widths}</colgroup><thead><tr><th></th><th>Area of the part</th>'
-            '<th>Cutters before</th><th>Cutters now</th><th>Steps</th><th>Time: before, now (solid)</th></tr></thead>'
+            '<th>Cutters before</th><th>Cutters now</th><th title="Operations">Ops</th><th>Time: before, now (solid)</th></tr></thead>'
             f'<tbody>{rows}</tbody></table>{more}')
 
 
-def _check(summary: dict) -> str:
-    return ('<div class="watch"><h2>Check before you reuse these</h2><ul>'
-            + ''.join(f'<li>{escape(t)}</li>' for t in summary['check']) + '</ul></div>'
-            ) if summary['check'] else ''
+def _badge(area: dict) -> str:
+    return f'<span class="{area["group"]}"><span class="number">{area["number"]}</span></span>'
+
+
+def _check(summary: dict, areas: list[dict]) -> str:
+    by_id, found = {a['id']: a for a in areas}, ''
+    for line in summary['check']:
+        badges = ' '.join(_badge(by_id[i]) for i in line['areas'] if i in by_id)
+        found += f'<li>{badges} {escape(line["text"])}</li>'
+    return f'<div class="watch"><h2>Check before you reuse these</h2><ul>{found}</ul></div>' if found else ''
+
+
+def _order(summary: dict, areas: list[dict]) -> str:
+    """The numbers in the order that the program runs now."""
+    by_id, lines = {a['id']: a for a in areas}, []
+    for setup in summary['order']:
+        run = [by_id.get(i) for i in setup['areas']]
+        run = [a for n, a in enumerate(run) if not n or a is not run[n - 1]]
+        if any(run):
+            name = f'{escape(setup["setup"])}: ' if len(summary['order']) > 1 else ''
+            lines.append(name + ' '.join(_badge(a) if a else '<span class="quiet">·</span>' for a in run))
+    if not lines or sum(len(o['areas']) for o in summary['order']) > _MOST_ROWS * 2:
+        return ''
+    same = any('' in o['areas'] for o in summary['order'])
+    return (f'<p class="run"><b>Order the program runs now</b>{" (· is unchanged work)" if same else ""}: '
+            f'{"; ".join(lines)}</p>')
 
 
 # --- Area by area -----------------------------------------------------------------
@@ -281,7 +305,7 @@ def _cards(areas: list[dict], pictures: dict[str, dict], summary: dict, caps: di
 def _intro(unit: str) -> str:
     return ('<p class="small" style="margin:8pt 0 0">Each picture is one step, numbered in the order it runs. The steps under '
             'Now replace the ones under Before. <em style="font-style:normal;font-weight:bold;background:#ffe9a8">Marked figures</em> '
-            f'changed in a step that was kept. Lengths in {"inches" if unit == "in" else "mm"}, feeds in {unit}/min. Deep: maximum '
+            f'changed in a step that uses the same cutter as before. Lengths in {"inches" if unit == "in" else "mm"}, feeds in {unit}/min. Deep: maximum '
             'stepdown. Wide: optimal load. Stock: left on. Sides follow the axes of the model. '
             'Red rings mark cuts too small to see.<br><b>Toolpath colors:</b><i class="key" style="color:#2f55c8"></i>cutting'
             '<i class="key" style="color:#2c8f3c"></i>lead in and out<i class="key" style="color:#d64fb0"></i>ramping down</p>')
@@ -332,6 +356,8 @@ def _card(area: dict, pictures: dict[str, dict], caps: dict, size: float) -> str
         f'<b>Also:</b> {escape("; ".join(also))}.' if also else '',
         f'<span class="quiet">In Fusion: {escape(names)}</span>' if names else '') if p)
     likely = '' if area['sure'] else '<span class="quiet">likely match</span>'
+    if any(id_.startswith(f'{area["id"]}|') and shot.get('cut') for id_, shot in pictures.items()):
+        likely += '<span class="quiet">the part is shown cut open through the middle</span>'
     draw = drawn(area)
     sides = ''.join(_side(area, side, pictures, draw, caps) for side in ('before', 'now'))
     return (f'<div class="card" style="--size:{size:.1f}mm"><div class="title"><span class="number">{area["number"]}</span>'
@@ -342,13 +368,13 @@ def _card(area: dict, pictures: dict[str, dict], caps: dict, size: float) -> str
 
 
 def _sum(area: dict) -> str:
-    """'3 → 5 steps · 0:25 → 6:00'"""
+    """'3 → 5 operations · 0:25 → 6:00'"""
     old, new = area['before'], area['now']
     times = area['timeBefore'], area['timeNow']
     if not old or not new:
         time = times[1] if new else times[0]
         return minutes(time) if time is not None else ''
-    found = [f'{_count(old)} → {_count(new)} steps'] if _count(old) != _count(new) else []
+    found = [f'{_count(old)} → {_count(new)} operations'] if _count(old) != _count(new) else []
     if None not in times and minutes(times[0]) != minutes(times[1]):
         found.append(f'{minutes(times[0])} → {minutes(times[1])}')
     return ' · '.join(found)
@@ -383,10 +409,13 @@ def _side(area: dict, side: str, pictures: dict[str, dict], draw: dict[str, str]
         id_ = views.shot_id(area['id'], side, n)
         picture = _image(draw[id_], n + 1) if id_ in draw else _picture(pictures.get(id_), n + 1)
         # Said only where it tells steps apart.
-        mark = '<u>kept</u> ' if now and kept[n] and not all(kept) else ''
+        mark = '<u>same cutter</u> ' if now and kept[n] and not all(kept) else ''
         times = f'{step["times"]} × ' if step['times'] > 1 else ''
+        method = escape(step['method'])
+        if now and kept[n] and step['method'] not in [s['method'] for s in kept[n]]:
+            method = f'<em>{method}</em>'
         where = f'<span>from {escape(" and ".join(step["sides"]))}</span>' if len(axes) > 1 and step['sides'] else ''
-        out += (f'<div class="step">{picture}<b>{mark}{times}{escape(step["method"])}, {escape(step["tool"])}</b>'
+        out += (f'<div class="step">{picture}<b>{mark}{times}{method}, {escape(step["tool"])}</b>'
                 f'<span>{_figures(step, kept[n] if now else [])}</span>{where}</div>')
     left = len(steps) - caps['steps']
     more = f'<span class="small">and {left} more step{"" if left == 1 else "s"}</span>' if left > 0 else ''
@@ -397,7 +426,7 @@ def _side(area: dict, side: str, pictures: dict[str, dict], draw: dict[str, str]
 def _nothing(area: dict, now: bool) -> str:
     if area['switched']:
         return 'suppressed'
-    return 'no operation cuts this' if now else 'not cut'
+    return 'no operation cuts this' if now else 'no separate step'
 
 
 def _same(step: dict, before: list[dict]) -> list[dict]:
@@ -449,7 +478,7 @@ def _maps(areas: list[dict], pictures: dict[str, dict]) -> str:
             out += (f'<div class="map"><img class="path" alt="" src="data:image/png;base64,{data}">'
                     f'<p>Seen from the {escape(shot["seen"])} side</p><svg viewBox="0 0 400 300">{_outline(shot["lines"])}{_marks(marks, numbers)}</svg></div>')
     text = ('In the drawings, <b style="color:#c06a00">orange</b> is what the step removes and the ring is a cutter that goes '
-            'round. Widths are to scale within one area, depths are not.')
+            'round. Widths are to scale within one area; depths and spots are not.')
     if beside:
         text = (f'<b>{" and ".join(str(n) for n in dict.fromkeys(beside))}</b>: in the material around the finished part'
                 f'{" (dashed)" if stock else ", which is not drawn"}.<br>{text}')
@@ -500,17 +529,20 @@ def _tools(summary: dict, areas: list[dict]) -> str:
     def used(row: dict) -> str:
         return ''.join(f'<span class="use {a["group"]}"><span class="number">{a["number"]}</span> {escape(a["title"])}</span> '
                        for t in row['used'] if (a := by_title.get(t)))
+
+    def compared(note: str) -> str:
+        return f'<b>{escape(note[:1].upper() + note[1:])}</b>' if note else 'New'
     rows = [r for r in found['now'] if (r['status'] != 'kept' or r['note'])
             and (not r['used'] or by_title.keys() & set(r['used']))]
     out = ''
     if rows:
         body = ''.join(
-            f'<tr><td><b>{escape(r["number"])}</b></td><td><b>{escape(r["cutter"])}</b></td><td>{escape(r["holder"])}</td>'
-            f'<td style="white-space:nowrap">{escape(r["reach"])}</td><td>{used(r)}</td>'
-            f'<td>{escape(r["note"][:1].upper() + r["note"][1:]) if r["note"] else "<b>New</b>"}</td></tr>' for r in rows)
-        widths = ''.join(f'<col style="width:{w}%">' for w in (7, 17, 14, 10, 37, 15))
+            f'<tr><td><b>{escape(r["number"])}</b></td><td><b>{escape(r["cutter"])}</b></td>'
+            f'<td>{compared(r["note"])}</td>'
+            f'<td>{escape(r["holder"])}</td><td style="white-space:nowrap">{escape(r["reach"])}</td><td>{used(r)}</td></tr>' for r in rows)
+        widths = ''.join(f'<col style="width:{w}%">' for w in (7, 17, 17, 14, 10, 35))
         out += (f'{_band("Tools that are new or changed", f"{len(rows)} tools")}<table class="tools"><colgroup>{widths}</colgroup>'
-                '<thead><tr><th>Number</th><th>Cutter</th><th>Holder</th><th>Stickout</th><th>Used for</th><th>Compared with before</th>'
+                '<thead><tr><th>Number</th><th>Cutter</th><th>Compared with before</th><th>Holder</th><th>Stickout</th><th>Used for</th>'
                 f'</tr></thead><tbody>{body}</tbody></table>')
     gone = [r for r in found['gone'] if not r['used'] or by_title.keys() & set(r['used'])]
     if gone:
@@ -525,14 +557,12 @@ def _tools(summary: dict, areas: list[dict]) -> str:
 def _end(summary: dict, areas: list[dict], pictures: bool) -> str:
     text = 'A summary; the Fusion file has the details. '
     if summary['edited']:
-        text += (f'{summary["edited"]} operation{" that is" if summary["edited"] == 1 else "s that are"} in both '
-                 f'versions differ in {summary["edits"]} setting{"" if summary["edits"] == 1 else "s"} and results '
-                 'in all; only the ones that say most are shown. ')
+        text += 'Operations that were kept can differ in more settings than are shown here. '
     if any(a['status'] != 'changed' for a in areas):
         text += ('What replaced what was worked out from where the operations cut, as Fusion does not record it; '
                  '“likely match” is less certain. ')
     if pictures:
-        text += ('Toolpath pictures are Fusion’s own, without rapids, seen from the side of the tool. Drawings of '
+        text += ('Toolpath pictures are Fusion’s own, without rapids, seen from the side of the tool unless the part is cut open. Drawings of '
                  'holes are made from the tool and hole sizes. ')
     text += ('Reasons appear only where somebody typed one. * Time at feed, without rapids and tool changes.')
     return f'<p class="end">{escape(text)}</p>'

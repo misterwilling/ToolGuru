@@ -27,6 +27,7 @@ _SHAPES = {'flat end mill': 'flat', 'bull nose end mill': 'bull', 'ball end mill
 _DONE = {'Drill': 'drilled', 'Contour': 'milled', 'Circular': 'milled', 'Bore': 'bored',
          'Ream': 'reamed', 'Tap': 'tapped', 'Thread mill': 'thread milled',
          'Countersink': 'countersunk'}
+_NOTE = 160              # characters of a setup's note
 _SPEED_CHANGE = 0.1    # a tenth: smaller steps in speed are not worth a sentence
 _SIZE_IN_NAME = re.compile(r'(?<![\d.])(\d+(?:\.\d+)?|\.\d+)\s*mm\b', re.IGNORECASE)
 # Edits that a programmer has to know even when a new tool or step says most
@@ -175,8 +176,9 @@ def _figures(record: dict, side: _Side) -> list[str]:
 
 
 def _stock(op: dict, side: _Side) -> str:
-    if (op['settings'].get('useStockToLeave') or {}).get('v') is not True:
-        return ''
+    used = (op['settings'].get('useStockToLeave') or {}).get('v')
+    if used is not True:
+        return 'stock 0' if used is False and areas._role(op, {}) == 'rough' else ''
     radial = side.number(op, 'stockToLeave') or 0
     axial = side.number(op, 'verticalStockToLeave') or 0
     if abs(radial) < 1e-6 and abs(axial) < 1e-6:
@@ -216,7 +218,16 @@ def _hole(record: dict) -> dict:
         stock = ((record['op']['settings'].get('stockToLeave') or {}).get('v') or 0
                  ) if (record['op']['settings'].get('useStockToLeave') or {}).get('v') is True else 0
         made = (wide[-1] - 2 * stock) * 10 if wide else None
-    return {'method': _method(record).split(',')[0], 'tool': size, 'hole': made,
+    box, along = (record['place'] or [None])[0], 'XYZ'.find(axis[1:]) if len(axis) == 2 else -1
+    top, bottom = (_height(record['op'], n) for n in ('topHeight', 'bottomHeight'))
+    long = box[along + 3] - box[along] if box and along >= 0 else 0
+    # Measured from the top height, which is never below the hole, so this errs to 'through'.
+    part_way = (record['op']['strategy'] == 'drill' and made is not None and long > 0.01
+                and None not in (top, bottom) and top - bottom < 0.95 * long)
+    spot = (record['op']['settings'].get('toChamferDiameter') or {})
+    return {'partWay': part_way, 'spot': spot['v'] * 10 if spot.get('s') and isinstance(
+                spot.get('v'), (int, float)) and record.get('spot') else None,
+            'method': _method(record).split(',')[0], 'tool': size, 'hole': made,
             'radius': (geometry.get('RE') or 0) * factor, 'tip': geometry.get('SIG')}
 
 
@@ -249,6 +260,12 @@ def _steps(records: list[dict], side: _Side, hole: bool) -> list[dict]:
                 'sides': [record['axis']] if record['axis'] else [], 'paths': [_path(record)]}
         if hole:
             step['hole'] = _hole(record)
+        if not hole and found and _same_path(found[-1], step):
+            last = found[-1]
+            last['figures'] = _then(last['figures'], step['figures'])
+            last['times'] += 1
+            last['paths'] += step['paths']
+            continue
         for other in found:
             if (all(other[k] == step[k] for k in ('method', 'tool', 'figures'))
                     and (hole or other['sides'] == step['sides'])):
@@ -259,6 +276,20 @@ def _steps(records: list[dict], side: _Side, hole: bool) -> list[dict]:
         else:
             found.append(step)
     return found
+
+
+def _same_path(a: dict, b: dict) -> bool:
+    """Passes along one path that only leave another stock look the same in a picture."""
+    return (all(a[k] == b[k] for k in ('method', 'tool', 'sides')) and a['figures'] != b['figures']
+            and bool(b['paths'][0]['boxes']) and a['paths'][-1]['boxes'] == b['paths'][0]['boxes']
+            and [p for p in a['figures'].split(' · ') if not p.startswith('stock')]
+            == [p for p in b['figures'].split(' · ') if not p.startswith('stock')])
+
+
+def _then(first: str, second: str) -> str:
+    stock = [next((p for p in text.split(' · ') if p.startswith('stock')), 'stock 0') for text in (first, second)]
+    rest = [p for p in first.split(' · ') if not p.startswith('stock')]
+    return ' · '.join(rest + [f'{stock[0]}, then {stock[1].removeprefix("stock ")}'])
 
 
 def _alike(before: list[dict], now: list[dict]) -> bool:
@@ -326,6 +357,8 @@ def _area(group: dict, side: _Side, edits: dict[str, dict]) -> dict | None:
     steps = tuple(_steps(records, side, group['kind'] == 'hole') for records in (before, after))
     first = min((r['op']['id'] for r in before or after), key=lambda id_: (len(id_), id_))
     also = _also(lines, before, after, side, status, _alike(*steps))
+    if group['kind'] == 'hole' and (shift := _shift(before, after, side)):
+        also.insert(0, shift)
     if group.get('moved'):
         also.insert(0, 'Moved from setup “{}” to “{}”'.format(*group['moved']))
     for records, when in ((before, 'before'), (after, 'now')):
@@ -342,6 +375,29 @@ def _area(group: dict, side: _Side, edits: dict[str, dict]) -> dict | None:
         'timeBefore': _time(before), 'timeNow': _time(after), 'switched': _switched(group),
         'facts': _facts(before, after, side),
     }
+
+
+def _shift(before: list[dict], after: list[dict], side: _Side) -> str:
+    """'the holes moved 0.05 in in X', when all of them moved by the same."""
+    def middles(records: list[dict]) -> list[list[float]]:
+        return [[(b[k] + b[k + 3]) / 2 for k in range(3)] for r in records[:1] for b in r['place']]
+    axis = {r['axis'][1:] for r in before + after}
+    if len(axis) != 1 or not axis <= {'X', 'Y', 'Z'}:
+        return ''
+    along, old, new = 'XYZ'.index(axis.pop()), middles(before), middles(after)
+    if not old or len(old) != len(new):
+        return ''
+    found = []
+    for spot in new:
+        near = min(old, key=lambda o: sum((spot[k] - o[k]) ** 2 for k in range(3) if k != along))
+        found.append([0.0 if k == along else spot[k] - near[k] for k in range(3)])
+    # The picked geometry of a drill and of a mill can differ a little.
+    if any(abs(f[k] - found[0][k]) > 0.03 for f in found for k in range(3)):
+        return ''
+    mean = [sum(f[k] for f in found) / len(found) for k in range(3)]
+    parts = [f'{side.cm(abs(v))} {side.unit} in {"+" if v > 0 else "−"}{name}'
+             for name, v in zip('XYZ', mean) if abs(v) > 0.03]
+    return f'the hole{"" if len(new) == 1 else "s"} moved {" and ".join(parts)}' if parts else ''
 
 
 def _switched(group: dict) -> str:
@@ -365,6 +421,7 @@ def _also(lines: list[dict], before: list[dict], after: list[dict], side: _Side,
         alike and line['key'] in _WHEN_ALIKE
         or (not _in_steps(line['key']) if status == 'changed'
             else _rank(line['key']) < len(_ALSO) and line['op'] in same_job))]
+    shown = [line for line in shown if not line['key'].startswith('bottomHeight')]
     shown.sort(key=lambda line: _rank(line['key']))
     groups: dict[str, list[str]] = {}
     for line in shown:
@@ -374,6 +431,11 @@ def _also(lines: list[dict], before: list[dict], after: list[dict], side: _Side,
             text = f"{_plain(line['label'])} {_minus(line['before'])} → {_minus(line['after'])}"
         groups.setdefault(text, []).append(line['op'])
     several = len(after) > 1
+    for r in after:
+        old = was.get(r['partner'] or '')
+        if old and (status == 'changed' or r['op']['name'] in same_job):
+            mine = [line for line in lines if line['op'] == r['op']['name'] and line['before'] != line['after']]
+            found += [f'{t} ({r["op"]["name"]})' if several else t for t in _bottom(r, old, mine, side)]
     for text, names in groups.items():
         found.append(f'{text} ({", ".join(names[:2])}{" and others" if len(names) > 2 else ""})'
                      if several else text)
@@ -440,12 +502,27 @@ def build(before: dict, after: dict, comparison: dict, unit: str, angle: float |
         },
         'setup': _setup_lines(comparison, before, after, setup_pairs),
         'areas': found,
-        'check': _check(records, side, edits, before, after),
+        'check': _check(records, side, edits, before, after, found),
+        'order': _order(records, found),
         'tools': _tools(old, new, found),
         'cad': _cad(before, after, comparison),
         'edits': sum(len(e['changes']) + len(e['follows']) for e in edits.values()),
         'edited': len(edits),
     }
+
+
+def _order(records: list[dict], found: list[dict]) -> list[dict]:
+    """The areas in the order that the program cuts them now, '' for what did not change."""
+    in_area = {p['id']: a['id'] for a in found for s in a['now'] for p in s['paths']}
+    out: list[dict] = []
+    for r in records:
+        if r['side'] == 'after':
+            if not out or out[-1]['setup'] != r['setup']:
+                out.append({'setup': r['setup'], 'areas': []})
+            area, held = in_area.get(r['op']['id'], ''), out[-1]['areas']
+            if not held or held[-1] != area:
+                held.append(area)
+    return out
 
 
 def _moved_between_setups(groups: list[dict]) -> list[dict]:
@@ -501,32 +578,52 @@ def _setup_lines(comparison: dict, before: dict, after: dict,
     return lines
 
 
-def _check(records: list[dict], side: _Side, edits: dict[str, dict],
-           before: dict, after: dict) -> list[str]:
-    """What could scrap a part when it is missed, so the report never cuts it short."""
-    found = []
+def _check(records: list[dict], side: _Side, edits: dict[str, dict], before: dict, after: dict,
+           found: list[dict]) -> list[dict]:
+    """What could scrap a part when it is missed, so the report never cuts it short.
+    Each is a text and the ids of the areas it is about."""
+    lines: list[dict] = []
+    in_area = {p['id']: a['id'] for a in found for s in a['now'] for p in s['paths']}
+
+    def add(text: str, about: list[dict]) -> None:
+        ids = list(dict.fromkeys(in_area[r['op']['id']] for r in about if r['op']['id'] in in_area))
+        lines.append({'text': text, 'areas': ids})
+
     old = {r['op']['id']: r for r in records if r['side'] == 'before'}
     new = [r for r in records if r['side'] == 'after']
-    turned: dict[str, list[str]] = {}
+    by_id = {r['op']['id']: r for r in new}
+    # What is cut from another side now, whichever operation does it.
+    sides_told: set[str] = set()
+    opposite: dict[str, list[tuple]] = {}
+    for area in found:
+        was, now = ({x for s in area[k] for x in s['sides']} for k in ('before', 'now'))
+        if was and now and not was & now:
+            ids = [p['id'] for s in area['now'] for p in s['paths']]
+            sides_told |= set(ids)
+            text = f'now cut from {" and ".join(sorted(now))} (was {" and ".join(sorted(was))})'
+            opposite.setdefault(text, []).append((area['title'], [by_id[i] for i in ids]))
+    for text, about in opposite.items():
+        add(f'{_listed([title for title, _ in about], 6)}: {text}.', [r for _, rs in about for r in rs])
+    turned: dict[str, list[dict]] = {}
     for r in new:
         was = old.get(r['partner'] or '')
-        if was and was['axis'] and r['axis'] and was['axis'] != r['axis']:
-            turned.setdefault(f"{was['axis']} → {r['axis']}", []).append(r['op']['name'])
-    for sides, names in turned.items():
-        found.append(f'Now cut from another side ({sides}), whatever the name says: '
-                     f'{_quoted(names)}.')
-    edited: dict[str, list[str]] = {}
+        if was and was['axis'] and r['axis'] and was['axis'] != r['axis'] and r['op']['id'] not in sides_told:
+            turned.setdefault(f"{was['axis']} → {r['axis']}", []).append(r)
+    for sides, members in turned.items():
+        add(f'Kept the name but cuts another side now ({sides}): {_quoted_of(members)}.', members)
+    edited: dict[str, list[dict]] = {}
     for r in new:
         told = []
-        for line in (edits.get(r['op']['id']) or {'changes': []})['changes']:
+        changes = (edits.get(r['op']['id']) or {'changes': []})['changes']
+        for line in changes:
             if line['key'] == 'compensationType':
                 told.append(f"cutter compensation {line['before']} → {line['after']}")
-            elif line['key'].startswith('bottomHeight'):
-                told.append(f"{_plain(line['label'])} {_minus(line['before'])} → {_minus(line['after'])}")
+        told += _bottom(r, old.get(r['partner'] or ''), changes, side)
         if told:
-            edited.setdefault('; '.join(told), []).append(r['op']['name'])
-    found += [f'{_quoted(names)}: {text}.' for text, names in edited.items()]
-    below: dict[str, list[str]] = {}
+            edited.setdefault('; '.join(told), []).append(r)
+    for text, members in edited.items():
+        add(f'{_quoted_of(members)}: {text}.', members)
+    below: dict[str, list[dict]] = {}
     for r in new:
         op, was = r['op'], old.get(r['partner'] or '')
         if (op['settings'].get('useStockToLeave') or {}).get('v') is not True:
@@ -536,43 +633,99 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict],
             if was and side.number(was['op'], name) == value:
                 continue   # as it was, so nothing to warn the programmer of
             if value is not None and value < -1e-6:
-                below.setdefault(f'{side.cm(value)} {word}', []).append(op['name'])
+                below.setdefault(f'{side.cm(value)} {word}', []).append(r)
     if below:
-        found.append(f'Negative stock to leave ({side.unit}), which cuts past the picked geometry: '
-                     + '; '.join(f'{_quoted(names)} {text}' for text, names in below.items())
-                     + '.')
+        add(f'Negative stock to leave ({side.unit}), which cuts past the picked geometry: '
+            + '; '.join(f'{_quoted_of(rs)} {text}' for text, rs in below.items()) + '.',
+            [r for rs in below.values() for r in rs])
+    for r in new:
+        was = old.get(r['partner'] or '')
+        if (reach := _too_deep(r)) and not (was and _too_deep(was) and _same_cutter(was['tool'], r['tool'])):
+            add(f'{_quoted_of([r])} cuts {side.cm(reach[0])} {side.unit} deep with a tool that sticks out '
+                f'{side.cm(reach[1])} {side.unit}. Check that the holder clears.', [r])
+    unlike = []
     for r in new:
         sizes = _SIZE_IN_NAME.findall(r['op']['name'])
         actual = diameter(r['tool'])
         was = old.get(r['partner'] or '')
         if was and was['op']['name'] == r['op']['name'] and _same_cutter(was['tool'], r['tool']):
             continue
-        # A smaller drill before a bore or reamer is usual, and so is a mill in a bigger hole.
-        followed = any(o['role'] == 'hole' and o['order'] > r['order'] and not o.get('spot')
-                       and o['op']['name'] != r['op']['name'] and areas.coverage(r, o) >= 0.5
-                       for o in new)
-        if (r['op']['strategy'] == 'drill' and r['role'] == 'hole' and not r.get('spot')
-                and not followed and len(sizes) == 1 and actual
+        # The size in the name of a spot, a bore or a milled hole is the hole's.
+        is_cutter = r['op']['strategy'] == 'drill' or r['role'] not in ('hole', 'point')
+        if (is_cutter and not r.get('spot') and len(sizes) == 1 and actual
                 and abs(float(sizes[0]) - actual) > 0.011):
-            found.append(f"“{r['op']['name']}” uses a {values.number_text(actual, 3)} mm "
-                         f"{r['tool'].get('type') or 'tool'}.")
-    for snapshot, was in ((after, before),):
-        states = {o['id']: o.get('suppressed') for s in was['setups'] for o in s['operations']}
-        off = [o['name'] for s in snapshot['setups'] for o in s['operations']
-               if o.get('suppressed') and not states.get(o['id'], False)]
-        turned_on = [o['name'] for s in after['setups'] for o in s['operations']
-                     if states.get(o['id']) and not o.get('suppressed')]
-        if turned_on:
-            found.append(f'Switched on again: {", ".join(turned_on)}.')
-        for s in after['setups']:
-            for o in s['operations']:
-                if o['strategy'] == 'pattern' and o['id'] in edits:
-                    found.append(f"Pattern “{o['name']}”: " + ', '.join(
-                        f"{_plain(c['label'])} {c['before']} → {c['after']}"
-                        for c in edits[o['id']]['changes']) + '.')
-        if off:
-            found.append(f'Switched off (suppressed): {", ".join(off)}.')
-    return found
+            unlike.append((r, f"{_quoted_of([r])} uses a {cutter(r['tool'])}"
+                              + (f' ({values.number_text(actual, 3)} mm)' if r['tool'].get('unit') == 'inches' else '')))
+    if unlike:
+        add(f'The name gives another size than the cutter: {", ".join(t for _, t in unlike)}.', [r for r, _ in unlike])
+    holders = {number(r['tool']): t for r in new if (t := _taper(r['tool']))}
+    counts = Counter(holders.values())
+    if len(counts) > 1 and counts.most_common(1)[0][1] > 1:
+        usual = counts.most_common(1)[0][0]
+        odd = [f'{n} is in a {t} holder' for n, t in holders.items() if t != usual]
+        add(f'{", ".join(odd)}; the others that give a taper are {usual}.', [])
+    was_off = {o['id']: o.get('suppressed') for s in before['setups'] for o in s['operations']}
+    all_now = [o for s in after['setups'] for o in s['operations']]
+    if turned_on := [o['name'] for o in all_now if was_off.get(o['id']) and not o.get('suppressed')]:
+        add(f'Switched on again: {", ".join(turned_on)}.', [])
+    for o in all_now:
+        if o['strategy'] == 'pattern' and o['id'] in edits:
+            add(f"Pattern “{o['name']}”: " + ', '.join(
+                f"{_plain(c['label'])} {c['before']} → {c['after']}"
+                for c in edits[o['id']]['changes']) + '.', [])
+    if off := [o['name'] for o in all_now if o.get('suppressed') and not was_off.get(o['id'], False)]:
+        add(f'Switched off (suppressed): {", ".join(off)}.', [])
+    earlier = {s['id']: s.get('notes') for s in before['setups']}
+    for s in after['setups']:
+        note = ' '.join((s.get('notes') or '').split())
+        if note and s.get('notes') == earlier.get(s['id']) and found:
+            add(f'The note of {_quoted([s["name"]])} was not changed. Check that it still fits: '
+                f'“{note[:_NOTE] + ("…" if len(note) > _NOTE else "")}”', [])
+    return lines
+
+
+def _height(op: dict, name: str) -> float | None:
+    """In cm, as Fusion works it out from whatever the height is measured from."""
+    value = (op['settings'].get(f'{name}_value') or {}).get('v')
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _bottom(r: dict, was: dict | None, changes: list[dict], side: _Side) -> list[str]:
+    """How much deeper it cuts now. The offset alone does not tell, because what it is
+    measured from can have changed too."""
+    lines = [c for c in changes if c['key'].startswith('bottomHeight') and c['key'] != 'bottomHeight_value']
+    if not was or not lines:
+        return []
+    old, new = (_height(x['op'], 'bottomHeight') for x in (was, r))
+    origins = [[(x.get('wcs') or [0] * 16)[k] for k in (3, 7, 11)] for x in (was, r)]
+    if old is None or new is None or was['axis'] != r['axis'] or origins[0] != origins[1]:
+        return [f"{_plain(c['label'])} {_minus(c['before'])} → {_minus(c['after'])}" for c in lines]
+    if abs(new - old) < 1e-4:
+        return []
+    return [f'stops {side.cm(new - old)} {side.unit} higher than before' if new > old
+            else f'cuts {side.cm(old - new)} {side.unit} deeper than before']
+
+
+def _too_deep(r: dict) -> tuple[float, float] | None:
+    """Depth and stickout in cm, where a milling cutter goes in as far as it sticks out."""
+    top, bottom = (_height(r['op'], n) for n in ('topHeight', 'bottomHeight'))
+    reach = (r['tool'].get('geometry') or {}).get('LB')
+    if r['op']['strategy'] == 'drill' or None in (top, bottom) or not isinstance(reach, (int, float)) or not reach:
+        return None
+    out = reach * (2.54 if r['tool'].get('unit') == 'inches' else 0.1)
+    return (top - bottom, out) if top - bottom > out - 1e-3 else None
+
+
+def _taper(tool: dict) -> str:
+    """'CAT 40', where the holder says so."""
+    holder = tool.get('holder') or {}
+    text = ' '.join(str(holder.get(k) or '') for k in ('description', 'product-id'))
+    found = re.search(r'\b(BT|CAT|CV|SK|HSK)[ -]?(A?\d{2,3})', text)
+    return f'{"CAT" if found[1] == "CV" else found[1]} {found[2]}' if found else ''
+
+
+def _quoted_of(records: list[dict]) -> str:
+    return _quoted(list(dict.fromkeys(r['op']['name'] for r in records)))
 
 
 def _quoted(names: list[str]) -> str:
@@ -708,7 +861,8 @@ def headlines(summary: dict, hidden: set[str] = frozenset()) -> list[tuple[str, 
 
 def _setup_points(lines: list[dict]) -> list[tuple[str, str]]:
     parts = []
-    flipped = any('flip' in line['key'].lower() for line in lines)
+    flipped = any('flip' in line['key'].lower() for line in lines) and not any(
+        'turned ' in line['after'] for line in lines if line['key'] == 'orientation')
     for line in lines:
         if line['key'] == 'orientation' and flipped:
             continue   # the flip already says so
@@ -718,7 +872,9 @@ def _setup_points(lines: list[dict]) -> list[tuple[str, str]]:
         elif line['key'] == 'job_workOffset':
             parts.append(f'work offset {line["before"]} → {line["after"]}')
         elif line['key'] == 'orientation':
-            parts.append('work axes turned')
+            parts.append(line['after'] if 'turned ' in line['after'] else 'work axes turned')
+        elif 'flip' in line['key'].lower() and not flipped:
+            continue   # the turn already says so
         elif 'flip' in line['key'].lower():
             axis = re.search(r'\b([XYZ])\b', line['label'])
             parts.append(f'{axis[1]} axis reversed' if axis else 'work axis reversed')

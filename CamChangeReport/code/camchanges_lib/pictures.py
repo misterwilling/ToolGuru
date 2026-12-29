@@ -42,7 +42,7 @@ def take(app: adsk.core.Application, copy: adsk.core.Document, shots: list[dict]
             ui.workspaces.itemById(_WORKSPACE).activate()
         ui.activeSelections.clear()
         cam = read_cam.cam_product(copy)
-        _show_only_the_part(app, copy, cam)
+        opened = _Opened(copy, _show_only_the_part(app, copy, cam))
         operations = {str(o.operationId): o for o in items(cam.allOperations)}
         for number, shot in enumerate(shots):
             wanted = shot['operations']
@@ -52,7 +52,9 @@ def take(app: adsk.core.Application, copy: adsk.core.Document, shots: list[dict]
                 box.isChecked = k == _LEADS and shot['leads']
             path = folder / f'{shot["side"]}-{number}.png'
             path.unlink(missing_ok=True)
-            _aim(app.activeViewport, shot['camera'])
+            if not opened.show(shot['cut']):
+                shot['cut'] = None
+            _aim(app.activeViewport, shot['cut']['camera'] if shot['cut'] else shot['camera'])
             if _draw(app.activeViewport, operations, wanted, path):
                 taken[shot['id']] = str(path)
     finally:
@@ -102,16 +104,17 @@ def _save(viewport: adsk.core.Viewport, path: Path) -> str:
 
 
 def _show_only_the_part(app: adsk.core.Application, copy: adsk.core.Document,
-                        cam: adsk.cam.CAM) -> None:
+                        cam: adsk.cam.CAM) -> list[tuple]:
     """Hide the fixture, the machine and the sketches. A linked design is shared
-    with every other document that uses it, so nothing inside one is touched."""
+    with every other document that uses it, so nothing inside one is touched.
+    Returns the bodies of the part, each with what hides it."""
     for setup in items(cam.setups):
         manager = quiet(lambda: setup.visibilityManager)
         if manager:
             manager.machineVisible = False
     design = read_design.design_of(copy)
     if design is None:
-        return
+        return []
     for component in items(design.allComponents):
         if _is_own(component, copy):
             component.isSketchFolderLightBulbOn = False
@@ -123,7 +126,7 @@ def _show_only_the_part(app: adsk.core.Application, copy: adsk.core.Document,
     shown = {name for m in models for name in _path(m)}
     if not (any(o.name in shown for o in items(root.occurrences))
             or any(b.parentComponent.id == root.id for b in bodies)):
-        return   # everything is the part
+        return []   # everything is the part
     for occurrence in items(root.occurrences):
         if occurrence.name not in shown:
             occurrence.isLightBulbOn = False
@@ -140,6 +143,77 @@ def _show_only_the_part(app: adsk.core.Application, copy: adsk.core.Document,
             body.isSelectable = False   # or the face under the mouse is highlighted in the picture
             if light:
                 body.appearance = light   # on the usual dark grey the paths do not show
+    return _part_of(root, bodies, shown)
+
+
+def _part_of(root: adsk.fusion.Component, bodies: list, shown: set[str]) -> list[tuple]:
+    names = {}
+    for body in bodies:
+        names.setdefault(body.parentComponent.id, set()).add(body.name)
+    found = [(body, body) for body in items(root.bRepBodies) if body.name in names.get(root.id, ())]
+    tops = {o.name: o for o in items(root.occurrences) if o.name in shown}
+    for occurrence in items(quiet(lambda: root.allOccurrences)):
+        top = tops.get(occurrence.fullPathName.split('+')[0])
+        if top:
+            found += [(body, top) for body in items(occurrence.bRepBodies)
+                      if body.name in names.get(occurrence.component.id, ())]
+    return found
+
+
+class _Opened:
+    """Shows the part cut open. The halves are only drawn: the model is not changed."""
+    def __init__(self, copy: adsk.core.Document, part: list[tuple]) -> None:
+        self._copy, self._part = copy, part
+        self._now: dict | None = None
+        self._group: object = None
+
+    def show(self, cut: dict | None) -> bool:
+        """False when it could not be cut; then the whole part shows."""
+        if cut == self._now:
+            return True
+        self._close()
+        if cut is None:
+            return True
+        try:
+            self._open(cut)
+        except Exception:   # noqa: BLE001 - whatever Fusion refuses, the usual picture is there
+            self._close()
+            return False
+        self._now = cut
+        return True
+
+    def _open(self, cut: dict) -> None:
+        if not self._part:
+            raise RuntimeError('the bodies of the part are not known')
+        manager = adsk.fusion.TemporaryBRepManager.get()
+        size, normal, axis = cut['reach'], cut['normal'], cut['axis']
+        middle = [a + n * size / 2 for a, n in zip(cut['at'], normal)]
+        side = (axis[1] * normal[2] - axis[2] * normal[1], axis[2] * normal[0] - axis[0] * normal[2],
+                axis[0] * normal[1] - axis[1] * normal[0])
+        halves = []
+        for body, _ in self._part:
+            half = manager.copy(body)
+            block = manager.createBox(adsk.core.OrientedBoundingBox3D.create(
+                adsk.core.Point3D.create(*middle), adsk.core.Vector3D.create(*axis),
+                adsk.core.Vector3D.create(*side), size, size, size))
+            if not manager.booleanOperation(half, block, adsk.fusion.BooleanTypes.DifferenceBooleanType):
+                raise RuntimeError('the part was not cut')
+            halves.append(half)
+        self._group = read_design.design_of(self._copy).rootComponent.customGraphicsGroups.add()
+        diffuse, ambient, none = (adsk.core.Color.create(v, v, v, 255) for v in (150, 60, 0))
+        for half in halves:
+            self._group.addBRepBody(half).color = adsk.fusion.CustomGraphicsBasicMaterialColorEffect.create(
+                diffuse, ambient, none, none, 1, 1)
+        for _, hides in self._part:
+            hides.isLightBulbOn = False
+
+    def _close(self) -> None:
+        if self._group:
+            self._group.deleteMe()
+            self._group = None
+        for _, hides in self._part:
+            hides.isLightBulbOn = True
+        self._now = None
 
 
 def _is_own(component: adsk.fusion.Component, copy: adsk.core.Document) -> bool:

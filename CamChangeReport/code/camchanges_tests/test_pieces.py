@@ -347,6 +347,26 @@ def test_a_hole_beside_the_part_is_shown_in_the_stock_around_it():
     assert _plan(hole)[0]['lines'] == []     # nothing to draw when no body was picked as stock
 
 
+def test_a_small_feature_inside_the_part_is_cut_open():
+    def shot(box):
+        return _plan(an_area(kind='local', group='finish', before=[], now=[_step('1', box)]))[0]
+    cut = shot([4, 4, 1, 6, 6, 2])['cut']
+    assert (cut['at'], cut['axis'], cut['camera']['up']) == ([5, 5, 1.5], [0, 0, 1], [0, 0, 1])
+    # Looked at from the side that is taken away.
+    assert (cut['camera']['eye'][1] - 5) * cut['normal'][1] > 5 * abs(cut['camera']['eye'][0] - 5)
+    assert shot([0, 4, 1, 2, 6, 2])['cut'] is None      # open at the edge of the part
+    assert shot([1, 1, 1, 9, 9, 2])['cut'] is None      # big enough as it is
+
+
+def test_a_part_that_cannot_be_cut_is_shown_whole():
+    light = types.SimpleNamespace(isLightBulbOn=True)
+    opened = pictures._Opened(None, [(object(), light)])
+    cut = views._cut(an_area(group='finish', before=[], now=[_step('1', [4, 4, 1, 6, 6, 2])]),
+                     [4, 4, 1, 6, 6, 2], [0, 0, 0, 10, 10, 2])
+    assert opened.show(cut) is False and light.isLightBulbOn is True
+    assert opened.show(None) is True
+
+
 def test_small_edge_cuts_get_a_ring():
     area = an_area(kind='edge', group='edge', before=[], now=[
         _step('1', [0, 0, 0, 10, 10, 1]), _step('2', [4, 4, 0, 5, 5, 1])])
@@ -443,7 +463,7 @@ def comparison_of(*areas, **more):
         'after': {'id': 'x', 'label': 'Your version', 'saved_by': 'M', 'saved_on': '', 'unsaved': True},
         'summary': {
             'unit': 'in', 'facts': dict(operations=[1, 1], tools=[1, 1], setups=[1, 1], time=[60, 90]),
-            'setup': [], 'areas': list(areas), 'check': [], 'tools': {'now': [], 'gone': []},
+            'setup': [], 'areas': list(areas), 'check': [], 'order': [], 'tools': {'now': [], 'gone': []},
             'cad': dict(known=True, part=[], other=[], dimensions=[], features={}, reshaped=0),
             'edits': 1, 'edited': 1, **more},
     }

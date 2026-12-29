@@ -62,15 +62,17 @@ def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
 
 def _shot(id_: str, version: str, camera: dict, operations: tuple | list = (), *,
           toolpaths: bool = True, leads: bool = False, missing: str = '', marks: tuple | list = (), lines: tuple | list = (),
-          seen: str = '') -> dict:
+          seen: str = '', cut: dict | None = None) -> dict:
     return {'id': id_, 'side': version, 'camera': camera, 'operations': list(operations),
-            'toolpaths': toolpaths, 'leads': leads, 'missing': missing, 'marks': list(marks), 'lines': list(lines), 'seen': seen}
+            'toolpaths': toolpaths, 'leads': leads, 'missing': missing, 'marks': list(marks), 'lines': list(lines), 'seen': seen,
+            'cut': cut}
 
 
 def _of_area(area: dict, part: list[float]) -> list[dict]:
     boxes = [box for side in _SIDES for step in area[side] for p in step['paths'] for box in p['boxes']]
     frame = _union(boxes) if boxes else part
     shots = []
+    cut = _cut(area, frame, part) if boxes else None
     for side, version in _SIDES.items():
         for n, step in enumerate(area[side]):
             stale = any(p['state'] != 'valid' for p in step['paths'])
@@ -78,12 +80,33 @@ def _of_area(area: dict, part: list[float]) -> list[dict]:
             # A drill's path is a line along the tool, and an edge break's a tiny circle.
             small = [] if stale or area['group'] != 'edge' else [
                 _mark(camera, box, p['axis'], area['id']) for p in step['paths'] for box in p['boxes']
-                if _size(box) < _size(frame) * _RINGED]
+                if all(_size(b) < _size(frame) * _RINGED for b in p['boxes'])]
             shots.append(_shot(
                 shot_id(area['id'], side, n), version, camera,
                 [] if stale else [p['id'] for p in step['paths']], leads=area['kind'] in _LEADS_TELL,
-                missing='toolpath out of date or missing' if stale else '', marks=small))
+                missing='toolpath out of date or missing' if stale else '', marks=small, cut=cut))
     return shots
+
+
+def _cut(area: dict, frame: list[float], part: list[float]) -> dict | None:
+    """A small feature inside the part, cut open through its middle, so that the depth
+    of each step shows. Fusion's own camera is used where the part cannot be cut."""
+    ways = {tuple(p['axis'] or ()) for side in _SIDES for step in area[side] for p in step['paths']}
+    axis = ways.pop() if len(ways) == 1 else ()
+    if (area['group'] != 'finish' or not axis or max(abs(v) for v in axis) < 0.9998
+            or _size(frame) >= _size(part) * _SMALL):
+        return None
+    along = max(range(3), key=lambda k: abs(axis[k]))
+    if any(frame[k] <= part[k] or frame[k + 3] >= part[k + 3] for k in range(3) if k != along):
+        return None   # at the edge of the part it is open already
+    normal = (0.0, 0.0, 1.0) if along != 2 else (0.0, -1.0, 0.0)
+    right = _cross(axis, normal)
+    middle = [(frame[k] + frame[k + 3]) / 2 for k in range(3)]
+    way = [0.15 * right[k] + 0.3 * axis[k] + 0.94 * normal[k] for k in range(3)]
+    length, extent = math.hypot(*way), _size(frame) * 1.55
+    return {'at': middle, 'normal': list(normal), 'axis': list(axis), 'reach': _size(part) * 4,
+            'camera': {'target': middle, 'eye': [middle[k] + way[k] / length * extent * 3 for k in range(3)],
+                       'up': list(axis), 'extent': extent}}
 
 
 def _size(box: list[float]) -> float:

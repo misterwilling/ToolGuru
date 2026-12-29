@@ -49,6 +49,10 @@ def summed(before, after):
     return compare.compare(program(*before), program(*after))['summary']
 
 
+def told(result):
+    return [line['text'] for line in result['check']]
+
+
 def table(result):
     return {a['title']: (a['status'], [s['method'] for s in a['before']], [s['method'] for s in a['now']])
             for a in result['areas']}
@@ -81,7 +85,7 @@ def test_an_operation_that_changed_sides_is_told_by_what_it_cuts_now():
                     [op(4, 'Flat A', 'flat', 1), op(82, 'Flat A (2)', 'flat', 1, axis=DOWN)])
     assert {a['title']: a['names'] for a in result['areas']} == {
         'Flats (+Z side)': ['Flat A'], 'Flats (−Z side)': ['Flat A (2)']}
-    assert result['check'] == ['Now cut from another side (−Z → +Z), whatever the name says: “Flat A”.']
+    assert told(result) == ['Kept the name but cuts another side now (−Z → +Z): “Flat A”.']
 
 
 def test_milling_replaces_a_drill_only_with_a_reason_to_think_so():
@@ -114,7 +118,7 @@ def test_one_edit_is_one_line_and_not_a_trend():
 def test_the_same_program_has_no_areas():
     same = [op(1, 'Rough', 'adaptive', 1, stockToLeave=-0.01), op(2, '4mm drill', 'drill', 3, [HOLE])]
     result = summed(same, same)
-    assert (result['areas'], result['check']) == ([], [])   # odd, but as it was
+    assert (result['areas'], told(result)) == ([], [])   # odd, but as it was
 
 
 def test_work_that_nothing_replaces_is_named():
@@ -145,7 +149,7 @@ def test_what_could_scrap_a_part_is_always_told():
     page = report.build(comparison, {}, {}, report.LEVELS - 1)
     assert '“Boss”: cutter compensation Wear → In computer.' in page
     assert '“Boss” −0.002 radial' in page
-    assert '“4mm drill” uses a 5.08 mm drill.' in page
+    assert '“4mm drill” uses a 0.2 in drill (5.08 mm).' in page
 
 
 def test_a_changed_fixture_is_not_a_changed_part():
@@ -212,7 +216,7 @@ def test_switched_on_is_not_new_and_switched_off_is_not_gone():
     off = {**slot, 'suppressed': True}
     on = summed([off], [slot])
     assert summary.headlines(on)[-1] == ('Switched on', 'Slot wall: it was in the older version, but suppressed.')
-    assert on['check'] == ['Switched on again: Slot wall.']
+    assert told(on) == ['Switched on again: Slot wall.']
     assert summary.headlines(summed([slot], [off]))[-1][0] == 'Switched off'
 
 
@@ -220,14 +224,14 @@ def test_a_deeper_cut_is_told_beside_a_new_tool():
     old, new = (op(1, 'Slot wall', 'contour2d', t, [SLOT], bottomHeight_offset=d) for t, d in ((1, 0), (2, -0.1)))
     [area] = (result := summed([old], [new]))['areas']
     assert area['status'] == 'replaced' and area['also'] == ['bottomHeight_offset 0 in → −0.1 in']
-    assert result['check'] == ['“Slot wall”: bottomHeight_offset 0 in → −0.1 in.']
+    assert told(result) == ['“Slot wall”: bottomHeight_offset 0 in → −0.1 in.']
 
 
 def test_an_edited_pattern_is_told():
     def pattern(count):
         return {**op(5, 'Six up', 'pattern', ''), 'settings': {
             'n': {'t': 'Instances', 's': True, 'v': count, 'e': str(count), 'w': True}}}
-    assert summed([pattern(4)], [pattern(6)])['check'] == ['Pattern “Six up”: instances 4 → 6.']
+    assert told(summed([pattern(4)], [pattern(6)])) == ['Pattern “Six up”: instances 4 → 6.']
 
 
 def test_a_renumbered_tool_is_not_no_change(monkeypatch):
@@ -237,7 +241,7 @@ def test_a_renumbered_tool_is_not_no_change(monkeypatch):
 
 
 def test_milling_a_bigger_hole_is_no_warning():
-    assert summed([], [op(1, '20mm hole', 'bore', 2, [HOLE])])['check'] == []
+    assert told(summed([], [op(1, '20mm hole', 'bore', 2, [HOLE])])) == []
 
 
 @pytest.mark.parametrize('size, unit, shown', [
@@ -255,3 +259,59 @@ def test_a_hole_area_counts_the_holes_it_stands_for():
     [area] = summed([drill], [more])['areas']
     assert area['title'] == '5 mm holes (2)'
     assert len(area['now'][0]['paths'][0]['boxes']) == 2
+
+
+def height(top, bottom, offset, **more):
+    made = op(1, 'Slot wall', 'contour2d', 1, [SLOT], bottomHeight_offset=offset, **more)
+    for name, v in (('topHeight_value', top), ('bottomHeight_value', bottom)):
+        made['settings'][name] = {'t': name, 's': False, 'v': v * IN, 'e': ''}
+    return made
+
+
+def test_depth_is_told_by_where_it_ends_not_by_the_offset():
+    # The offset reads as deeper, but what it is measured from moved up more.
+    result = summed([height(0, -0.03, 0)], [height(0, -0.02, -0.01)])
+    assert told(result) == ['“Slot wall”: stops 0.01 in higher than before.']
+    assert result['areas'][0]['also'] == ['stops 0.01 in higher than before']
+    assert told(summed([height(0, -0.03, 0)], [height(0, -0.05, 0.1)])) == ['“Slot wall”: cuts 0.02 in deeper than before.']
+    assert told(summed([height(0, -0.03, 0)], [height(0, -0.03, 0.1)])) == []
+
+
+def test_a_cutter_that_goes_in_as_far_as_it_sticks_out_is_told_once():
+    deep = height(0, -1.0, 0)
+    assert told(summed([], [deep])) == [
+        '“Slot wall” cuts 1 in deep with a tool that sticks out 1 in. Check that the holder clears.']
+    assert told(summed([], [height(0, -0.9, 0)])) == []
+    assert told(summed([deep], [{**deep, 'name': 'Slot'}])) == []   # as it was
+
+
+def test_passes_on_one_path_are_one_step():
+    first, last = (op(n, f'Wall {n}', 'contour2d', 2, [SLOT], stockToLeave=s) for n, s in ((1, 0.002), (2, -0.0005)))
+    [area] = summed([], [first, last])['areas']
+    [step] = area['now']
+    assert (step['times'], step['figures']) == (2, 'F20 · stock 0.002 radial, then −0.0005 radial')
+    assert [p['id'] for p in step['paths']] == ['1', '2']
+
+
+def test_the_order_names_areas_as_they_run():
+    same = op(9, 'Other', 'contour2d', 2, [HOLE])
+    result = summed([same], [op(1, 'Slot wall', 'contour2d', 2, [SLOT]), same])
+    assert result['order'] == [{'setup': 'Setup1', 'areas': [result['areas'][0]['id'], '']}]
+
+
+def test_a_holder_of_another_taper_and_an_old_note_are_told(monkeypatch):
+    for n, holder in ((81, 'CAT40 ER11'), (82, 'CAT 40 ER16'), (83, 'BT40 - B4C5')):
+        monkeypatch.setitem(TOOLS, str(n), cutter(n, 'flat end mill', 0.5, holder={'description': holder}))
+    ops = [op(n, f'Pass {n}', 'contour2d', n, [SLOT]) for n in (81, 82, 83)]
+    old, new = program(), program(*ops)
+    for p in (old, new):
+        p['setups'][0]['notes'] = 'Outside is done on the EDM'
+    assert told(compare.compare(old, new)['summary']) == [
+        'T83 is in a BT 40 holder; the others that give a taper are CAT 40.',
+        'The note of “Setup1” was not changed. Check that it still fits: “Outside is done on the EDM”']
+
+
+def test_a_turned_work_axis_says_how_far():
+    flat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    half = [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    assert compare._turn(flat, half) == "work axes turned 180° about the model's Z"

@@ -52,7 +52,7 @@ def number_operations(before: dict, after: dict, setup_pairs: list[tuple[int, in
                     'side': side, 'op': op, 'tool': tool, 'zone': zone, 'setup': setup['name'],
                     'role': _role(op, tool), 'axis': direction(op.get('axis')),
                     'partner': partner.get((side, op['id'])), 'order': len(records),
-                    'part': setup.get('part'),
+                    'part': setup.get('part'), 'wcs': setup.get('wcs'),
                 }
                 record['place'], record['whole'] = _place(record, setup.get('part') or part)
                 records.append(record)

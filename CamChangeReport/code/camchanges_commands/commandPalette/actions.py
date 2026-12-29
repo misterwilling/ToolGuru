@@ -53,7 +53,7 @@ def _shown(comparison: dict) -> dict:
     summary = comparison['summary']
     return {**{k: comparison[k] for k in ('job', 'before', 'after', 'warnings')},
             'areas': [{k: v for k, v in a.items() if k != 'facts'} for a in summary['areas']],
-            'check': summary['check']}
+            'check': [line['text'] for line in summary['check']]}
 
 
 def begin(state: State) -> None:
