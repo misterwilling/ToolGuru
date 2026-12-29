@@ -6,6 +6,7 @@ fails the test instead of quietly returning another Mock.
 
 from __future__ import annotations
 
+import copy
 import datetime
 import sys
 import types
@@ -59,6 +60,8 @@ def install():
     fusion.DesignTypes = types.SimpleNamespace(DirectDesignType=0, ParametricDesignType=1)
     core.LogLevels = types.SimpleNamespace(InfoLogLevel=0, ErrorLogLevel=2)
     core.LogTypes = types.SimpleNamespace(FileLogType=0, ConsoleLogType=1)
+    core.SaveImageFileOptions = types.SimpleNamespace(
+        create=lambda path: types.SimpleNamespace(filename=path))
     core.CameraTypes = types.SimpleNamespace(OrthographicCameraType=0)
     core.FileOpenContext = types.SimpleNamespace(create=lambda: types.SimpleNamespace(timestamp=''))
     core.Point3D = types.SimpleNamespace(create=lambda x, y, z: (x, y, z))
@@ -98,7 +101,7 @@ def operation(id_, name, parameters, tool=None, *, strategy='adaptive', suppress
         type_name, operationId=id_, name=name, strategy=strategy, isSuppressed=suppressed,
         isOptional=False, isProtected=False, notes='', parameters=Collection(parameters),
         tool=types.SimpleNamespace(toJson=lambda: json.dumps(tool)) if tool else None,
-        toolPreset=None, hasToolpath=True, isToolpathValid=valid,
+        isLightBulbOn=True, toolPreset=None, hasToolpath=True, isToolpathValid=valid,
         machining=types.SimpleNamespace(totalFeedTime=time, feedDistance=feed, rapidDistance=80.0))
 
 
@@ -114,7 +117,7 @@ def setup(id_, name, children, parameters=(), origin=(0, 0, 0), models=()):
 
 def body(name, bounds, volume=10.0, area=30.0, faces=6):
     return Thing('adsk::fusion::BRepBody', name=name, boundingBox=box(*bounds), volume=volume,
-                 area=area, faces=Collection([None] * faces), isVisible=True,
+                 area=area, faces=Collection([None] * faces), isVisible=True, isLightBulbOn=True,
                  material=types.SimpleNamespace(name='Aluminum'))
 
 
@@ -155,14 +158,18 @@ class DataFile:
 
 class Document:
     def __init__(self, data_file, setups, bodies=(), features=(), dimensions=(), links=(),
-                 linked=()):
+                 linked=(), occurrences=()):
+        self._made_of = copy.deepcopy((setups, bodies, features, dimensions))
         self.dataFile, self.isModified, self.isActive = data_file, False, False
         self.isValid, self.canAdvanceToLatest = True, False
         self.closed_with = None
+        self.operations = [o for s in setups for o in s.children._items]
         cam = Thing('adsk::cam::CAM', setups=Collection(setups), manufacturingModels=Collection(),
+                    allOperations=Collection(self.operations),
                     getMachiningTime=lambda op, scale, rapid, change: op.machining)
         root = Thing('adsk::fusion::Component', name=f'Job v{data_file.versionNumber}',
-                     bRepBodies=Collection(bodies), allOccurrences=Collection(),
+                     id=f'c{id(self)}', bRepBodies=Collection(bodies), allOccurrences=Collection(),
+                     occurrences=Collection(occurrences),
                      isSketchFolderLightBulbOn=True)
         self.root = root
         design = Thing(
@@ -176,6 +183,13 @@ class Document:
         products = {'CAMProductType': cam, 'DesignProductType': design}
         self.products = types.SimpleNamespace(itemByProductType=products.get)
         self.documentReferences = Collection(links)
+
+    def again(self):
+        """The same version opened once more: another document with things of its own."""
+        return Document(self.dataFile, *self._made_of)
+
+    def activate(self):
+        pass
 
     def close(self, save):
         self.closed_with = save
@@ -192,5 +206,7 @@ class Documents(Collection):
         if not context.timestamp:
             return self._items[0]
         doc = self._by_version[data_file.versionNumber]
+        if doc in self._items:
+            doc = doc.again()
         self._items.append(doc)
         return doc

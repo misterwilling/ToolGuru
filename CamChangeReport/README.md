@@ -1,15 +1,17 @@
 # CAM Change Report
 
 A Fusion add-in that compares a CAM program with an older state of itself and
-writes a PDF of at most four pages for the programmer: the main changes, what to
-check before reusing them, and each area of the part with how it was cut before
-and how it is cut now, with the reasons somebody typed.
+writes a PDF of at most four pages for the programmer. Page 1 has every changed
+area in one table and what to check before reusing them. After it, each area has
+its toolpaths and steps before and now, with the reasons somebody typed.
 
 Operations are matched by where they cut, not by name or id, so a drill that
 became a spot, a drill and a ream reads as one replaced hole. The rules are in
 `code/camchanges_lib/areas.py`.
 
-It never changes, regenerates or saves a program.
+It never changes, regenerates or saves a program. Showing toolpaths marks a
+document as modified, so the pictures are taken in copies that the add-in opens
+itself and closes without saving. They show the last saved state.
 
 ## Install
 
@@ -22,17 +24,19 @@ It never changes, regenerates or saves a program.
 ## Use
 
 1. Open your version of the program.
-2. Name the older one in one of two ways:
-   - open it from Fusion's **History** (**More**, then **Open**) and compare with
-     "The older version I have open"; or
-   - type the date and time of the programmer's last save, as History shows it.
-     The last version saved by then is opened. This needs a hub that numbers its
-     versions; where it does not, use History.
+2. Name the older one in one of three ways:
+   - pick it from the list of saved versions, by the date and time that Fusion's
+     **History** shows for the programmer's last save;
+   - open it from **History** (**More**, then **Open**) and compare with "The older
+     version I have open"; or
+   - type a date and time. The last version saved by then is opened.
 3. Press **Compare**. Add a note or reasons, leave out what is not worth sending, and press
    **Make PDF report**.
 
 ## What it cannot do
 
+- Show a picture of a toolpath that is out of date: it says so instead. Holes and
+  flats get no picture, because a new tool hardly changes how they look.
 - Compare toolpaths move by move: Fusion does not give add-ins the moves. It
   compares cutting time and distance, and the settings behind them.
 - Tell CAD features apart in an imported model such as a STEP file. It compares

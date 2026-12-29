@@ -45,15 +45,16 @@ def number_operations(before: dict, after: dict, setup_pairs: list[tuple[int, in
             zone = f'{s}' if side == 'before' else (
                 f'{zone_of_new[s]}' if s in zone_of_new else f'new{s}')
             for op in setup['operations']:
-                if op['strategy'] in ('folder', 'pattern') or op.get('suppressed'):
+                if op['strategy'] in ('folder', 'pattern') or op.get('suppressed') or not op.get('tool'):
                     continue
                 tool = snapshot['tools'].get(op.get('tool') or '') or {}
                 record = {
                     'side': side, 'op': op, 'tool': tool, 'zone': zone, 'setup': setup['name'],
                     'role': _role(op, tool), 'axis': direction(op.get('axis')),
                     'partner': partner.get((side, op['id'])), 'order': len(records),
+                    'part': setup.get('part'),
                 }
-                record['place'], record['whole'] = _place(record, part)
+                record['place'], record['whole'] = _place(record, setup.get('part') or part)
                 records.append(record)
     _tell_spots_from_edges(records)
     return records
@@ -97,8 +98,9 @@ def _role(op: dict, tool: dict) -> str:
     strategy = op['strategy'].lower()
     if strategy == 'drill':
         return 'point' if pointed(tool) else 'hole'
-    if (strategy == 'chamfer2d' or pointed(tool)
-            or _EDGE_WORDS & set(re.findall(r'[a-z]+', op['name'].lower()))):
+    if (strategy == 'chamfer2d' or pointed(tool) and strategy != 'engrave'
+            or not strategy.startswith(('adaptive', 'pocket'))
+            and _EDGE_WORDS & set(re.findall(r'[a-z]+', op['name'].lower()))):
         return 'edge'
     if strategy.startswith(_HOLE_STRATEGIES):
         return 'hole'
@@ -114,10 +116,10 @@ def _tell_spots_from_edges(records: list[dict]) -> None:
     for r in records:
         if r['role'] != 'point':
             continue
-        later = any(o['side'] == r['side'] and o['order'] > r['order'] and o['role'] == 'hole'
-                    and o['op']['strategy'] == 'drill' and coverage(r, o) >= _SAME
-                    for o in records)
-        r['role'], r['spot'] = ('hole', True) if later else ('edge', False)
+        cuts = [o for o in records if o['side'] == r['side'] and o['role'] == 'hole'
+                and not o.get('spot') and coverage(r, o) >= _SAME]
+        first = bool(cuts) and r['order'] < min(o['order'] for o in cuts)
+        r['role'], r['spot'] = ('hole', True) if first else ('edge', False)
 
 
 def _boxes(op: dict, name: str) -> list[list[float]]:
@@ -178,15 +180,32 @@ def coverage(a: dict, b: dict) -> float:
     return max(one_way(a['place'], b['place']), one_way(b['place'], a['place']))
 
 
+def _sizes(record: dict) -> set[tuple]:
+    """One picked face can stand for all holes of its size."""
+    return {tuple(round(b[k + 3] - b[k], 2) for k in range(3)) for b in record['place']}
+
+
+def _back_to_back(a: dict, b: dict) -> bool:
+    """Cut from opposite sides, at depths that do not meet."""
+    if a['axis'][:1] == b['axis'][:1] or a['axis'][1:] not in ('X', 'Y', 'Z') or a['axis'][1:] != b['axis'][1:]:
+        return False
+    k = 'XYZ'.index(a['axis'][1:])
+    one, two = union(a['place']), union(b['place'])
+    return one[k + 3] + _PAD < two[k] or two[k + 3] + _PAD < one[k]
+
+
 def _together(a: dict, b: dict) -> str:
     """'sure', 'likely' or '' for two operations at one place."""
     if a['zone'] != b['zone'] and not (a['zone'][:1] == 'n' or b['zone'][:1] == 'n'):
         return ''
     holes = (a['role'] == 'hole') + (b['role'] == 'hole')
     same_operation = a['side'] != b['side'] and a['partner'] == b['op']['id']
-    if holes != 1 and same_operation and a['role'] == b['role']:
+    if holes != 1 and same_operation and a['role'] == b['role'] and not (a['met'] or b['met']):
         return 'sure'
-    found = coverage(a, b)
+    found = 0.0 if (a['met'] or b['met']) and _back_to_back(a, b) else coverage(a, b)
+    if (holes == 2 and a['side'] != b['side'] and not (a['met'] or b['met'])
+            and a['axis'] == b['axis'] and _sizes(a) == _sizes(b)):
+        return 'likely'
     if holes == 1:
         if 'rough' in (a['role'], b['role']) or 'surface' in (a['role'], b['role']):
             return ''
@@ -209,6 +228,9 @@ def sort(records: list[dict]) -> list[dict]:
         return i
     doubtful: list[int] = []
     local = [i for i, r in enumerate(records) if r['place'] and r['role'] != 'edge']
+    for r in records:
+        r['met'] = any(o['side'] != r['side'] and o['role'] == r['role'] and o['axis'] == r['axis']
+                       and coverage(r, o) >= _SAME for o in records)
     for n, i in enumerate(local):
         for j in local[n + 1:]:
             how = _together(records[i], records[j])
@@ -222,7 +244,7 @@ def sort(records: list[dict]) -> list[dict]:
             key: tuple = ('hole' if any(records[j]['role'] == 'hole' for j in local
                                         if find(j) == find(i)) else 'local', find(i))
         elif r['whole'] and r['role'] in ('wall',):
-            key = ('outside',)
+            key = ('outside', tuple(r['part'] or ()))
         elif r['role'] == 'edge':
             key = ('edge', r['zone'])
         else:

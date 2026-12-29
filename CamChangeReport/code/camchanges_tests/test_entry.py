@@ -7,7 +7,7 @@ import pytest
 
 from camchanges_commands.commandPalette import entry
 from camchanges_commands.commandPalette.state import State
-from camchanges_lib import pdf, store
+from camchanges_lib import pdf, pictures, store
 from camchanges_tests import fake_fusion as f
 from camchanges_tests.test_pieces import AT, documents, make_app
 
@@ -16,6 +16,7 @@ from camchanges_tests.test_pieces import AT, documents, make_app
 def palette(tmp_path, monkeypatch):
     """Click an action and get the view back; custom events run at once."""
     monkeypatch.setattr(store, 'data_dir', lambda: tmp_path / 'data')
+    monkeypatch.setattr(pictures.time, 'sleep', lambda seconds: None)
     monkeypatch.setattr(entry, 'state', State())
     monkeypatch.setattr(entry, '_comparing', None)
     old, now = documents()
@@ -47,7 +48,7 @@ def test_from_opening_to_pdf(palette, monkeypatch):
     assert (view['job']['name'], view['olderOpen'], len(view['versions'])) == ('Bracket', 0, 2)
 
     answer, view = palette.click('compare', kind='time', time=AT['time'], who='P')
-    assert answer['progress'] == 'Opening the older version…'
+    assert answer['progress'] == 'Step 1 of 5: opening the older version…'
     assert (view['progress'], view['error'], view['headlines']) == ('', '', [
         ('Part', 'The part model changed: Body1.')])
     assert view['summary'] == ['Operations 1', 'Tools 1', 'Setups 1', 'Cutting time 1:00']
@@ -60,13 +61,19 @@ def test_from_opening_to_pdf(palette, monkeypatch):
     printed, opened = [], []
     monkeypatch.setattr(pdf, 'find_browser', lambda: 'edge')
     monkeypatch.setattr(pdf, 'print_page',
-                        lambda browser, page, out: printed.append(page.read_text('utf-8')) or True)
+                        lambda browser, page, out: printed.append(page.read_text('utf-8')) or bool(
+                            out.write_bytes(b'new')))
     sizes = iter([6, 4, 4])   # too long at first, so a shorter one is made
     monkeypatch.setattr(pdf, 'pages', lambda out: next(sizes))
     monkeypatch.setattr(entry.os, 'startfile', opened.append, raising=False)
     _, view = palette.click('make_report')
     assert view['notice'] == 'Saved out.pdf.'
-    assert opened == [target] and len(printed) == 2
+    assert opened == [target] and len(printed) == 2 and target.read_bytes() == b'new'
+    assert view['progress'] == ''
+    monkeypatch.setattr(pdf, 'print_page', lambda *args: False)
+    _, view = palette.click('make_report')
+    assert view['error'].startswith('The PDF could not be made')
+    assert target.read_bytes() == b'new'   # a failure leaves the last report alone
     assert '<b>Why:</b> chatter' in printed[0] and 'data:image/png;base64' in printed[0]
 
 

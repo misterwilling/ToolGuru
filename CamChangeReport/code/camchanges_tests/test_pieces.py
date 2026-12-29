@@ -117,22 +117,31 @@ class Viewport:
     def refresh(self):
         pass
 
-    def saveAsImageFile(self, path, width, height):
-        Path(path).write_bytes(b'png')
+    def __init__(self, documents):
+        self._documents = documents
+
+    def saveAsImageFileWithOptions(self, options):
+        """The picture is which operations show in the document opened last."""
+        shown = [o.name for o in self._documents._items[-1].operations if o.isLightBulbOn]
+        Path(options.filename).write_text(f'png {shown}')
         return True
 
 
 def make_app(old, now, documents=None, front=None):
+    documents = documents or f.Documents([now], {old.dataFile.versionNumber: old,
+                                                 now.dataFile.versionNumber: now})
+    checkbox = types.SimpleNamespace(isChecked=True)
     spaces = {n: types.SimpleNamespace(activate=lambda: None)
               for n in ('CAMEnvironment', 'FusionSolidEnvironment')}
-    for doc in (old, now):
-        doc.activate = lambda: None
     return types.SimpleNamespace(
-        documents=documents or f.Documents([now], {old.dataFile.versionNumber: old}),
+        documents=documents, checkbox=checkbox,
         activeDocument=front or now,
-        activeViewport=Viewport(),
+        activeViewport=Viewport(documents),
         userInterface=types.SimpleNamespace(
             activeWorkspace=types.SimpleNamespace(id='CAMEnvironment'),
+            activeSelections=types.SimpleNamespace(clear=lambda: None),
+            commandDefinitions=types.SimpleNamespace(
+                itemById=lambda id_: types.SimpleNamespace(controlDefinition=checkbox)),
             workspaces=types.SimpleNamespace(itemById=spaces.get)))
 
 
@@ -151,6 +160,7 @@ AT = {'kind': 'time', 'time': SAVED.isoformat(), 'who': 'Programmer'}
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(store, 'data_dir', lambda: tmp_path)
+    monkeypatch.setattr(pictures.time, 'sleep', lambda seconds: None)
     return tmp_path
 
 
@@ -171,13 +181,19 @@ def test_a_whole_run_at_a_time_from_history(home):
     assert run.comparison['before']['saved_on'] == versions.date_text(SAVED)
     assert run.comparison['before']['saved_by'] == 'Programmer'
     assert run.comparison['after']['saved_on'] == 'Feb 1, 2026, 2:05:07 AM'
-    # Sketches are hidden for the pictures, never in the user's own document.
+    # Display is changed for the pictures, never in the user's own document.
     assert old.root.isSketchFolderLightBulbOn is False
     assert now.root.isSketchFolderLightBulbOn is True
+    assert [o.isLightBulbOn for o in now.operations] == [True]
+    assert app.checkbox.isChecked is True
+    copy = app.documents._items[-1]
+    assert copy not in (old, now) and copy.closed_with is False
     assert old.closed_with is False      # closed, and never saved
     assert now.closed_with is None       # the user's own document stays open
-    [pair] = run.result_pictures()
-    assert Path(pair['before']).exists() and Path(pair['after']).exists()
+    part, area = run.result_pictures()
+    assert (part['id'], area['id']) == ('cad', 'area:rough:10')
+    assert Path(part['before']).read_text() == 'png []'
+    assert Path(area['before']).read_text() == Path(area['after']).read_text() == "png ['A']"
     log = (home / 'last-run.txt').read_text(encoding='utf-8')
     assert 'operation ids in both: 1, only older: 0' in log
 
@@ -196,8 +212,9 @@ def test_hiding_sketches_leaves_linked_designs_alone(home):
 def test_an_older_one_the_user_opened_is_used_and_left_open(home):
     old, now = documents()
     # They just opened the older one, so that is the one in front.
-    app = make_app(old, now, f.Documents([now, old], {}), front=old)
+    app = make_app(old, now, f.Documents([now, old], {2: old, 3: now}), front=old)
     run = finish(app, {'kind': 'open'})
+    assert len(run.result_pictures()) == 2   # taken in copies
     assert old.root.isSketchFolderLightBulbOn is True
     [entry] = [e for s in run.comparison['sections'] if s['kind'] == 'setup' for e in s['entries']]
     assert (entry['changes'][0]['before'], entry['changes'][0]['after']) == ('0.5 in', '0.25 in')
@@ -270,31 +287,61 @@ def test_failed_pictures_do_not_stop_the_report(home, monkeypatch):
 
 # --- pictures plan ------------------------------------------------------------------
 
-def _side(**boxes):
-    return {'design': {'bodies': [{'key': k, 'box': b, 'visible': True} for k, b in boxes.items()]}}
+def _path(id_, box, axis=(0, 0, 1), state='valid'):
+    return {'id': id_, 'axis': list(axis), 'state': state, 'boxes': [box]}
 
 
-def test_both_sides_share_one_camera_and_only_smaller_changed_bodies_get_their_own():
-    before = _side(plate=[0, 0, 0, 10, 10, 1], pin=[1, 1, 1, 2, 2, 2])
-    after = _side(plate=[0, 0, 0, 10, 10, 1], pin=[1, 1, 1, 2, 2, 4])
-    comparison = {'sections': [{'id': 'bodies', 'entries': [
-        {'id': 'body:pin', 'title': 'Pin'}, {'id': 'body:plate', 'title': 'Plate'}]}]}
-    comparison['summary'] = {'cad': {'part': ['Pin']}}
-    plan = views.plan(before, after, comparison)
-    assert [p['title'] for p in plan] == ['Whole part', 'Pin']
-    assert plan[1]['camera']['target'] == [1.5, 1.5, 2.5]
+def _plan(*areas, part=()):
+    side = {'design': {'bodies': []}, 'setups': [{'part': [0, 0, 0, 10, 10, 2]}]}
+    return views.plan(side, side, {'summary': {'cad': {'part': part}, 'areas': areas}})
 
 
-def test_the_whole_part_is_what_the_setups_machine_not_the_fixture():
-    side = _side(pallet=[-50, -50, -50, 50, 50, 0], vise=[-5, -5, 0, 5, 5, 4])
-    side['setups'] = [{'part': [0, 0, 4, 2, 2, 5]}]
-    comparison = {'sections': [{'id': 'bodies', 'entries': [{'id': 'body:vise', 'title': 'Vise'}]}],
-                  'summary': {'cad': {'part': ['Part']}}}
-    plan = views.plan(side, side, comparison)
-    assert plan[0]['camera']['target'] == [1, 1, 4.5]
-    assert [p['title'] for p in plan] == ['Whole part', 'Vise']
-    comparison['summary']['cad']['part'] = []   # the same part twice tells nothing
-    assert [p['title'] for p in views.plan(side, side, comparison)] == ['Vise']
+def test_both_sides_share_one_camera_around_what_either_cuts():
+    paths = {'before': [_path('1', [1, 1, 0, 2, 2, 1])], 'after': [_path('2', [1, 1, 0, 6, 2, 1])]}
+    whole, pair = _plan(an_area(kind='local', paths=paths), part=['Part'])
+    assert (whole['id'], whole['toolpaths'], whole['camera']['target']) == ('cad', False, [5, 5, 1])
+    assert pair['operations'] == {'before': ['1'], 'after': ['2']}
+    assert pair['camera']['target'] == [3.5, 1.5, 0.5]
+    eye = [e - t for e, t in zip(pair['camera']['eye'], pair['camera']['target'])]
+    assert eye[2] > 2 * abs(eye[0]) and eye[2] > 2 * abs(eye[1])   # from the tool's side
+
+
+def test_a_toolpath_out_of_date_gives_words_instead_of_an_old_picture():
+    box = [1, 1, 0, 2, 2, 1]
+    [pair] = _plan(an_area(paths={'before': [_path('1', box, state='out of date')], 'after': [_path('2', box)]}))
+    assert pair['operations'] == {'before': [], 'after': ['2']}
+    page = report.build(COMPARISON, {}, [{'id': 'area:rough:1', 'before': pair['missing']['before'], 'after': None}])
+    assert 'Before: no picture, its toolpath is out of date or missing' in page
+
+
+def test_drilled_holes_get_no_picture():
+    paths = {'before': [_path('1', [1, 1, 0, 2, 2, 1])], 'after': []}
+    assert _plan(an_area(kind='hole', paths=paths)) == []
+
+
+def test_a_picture_fusion_did_not_redraw_is_left_out(monkeypatch, tmp_path):
+    monkeypatch.setattr(pictures, '_WAIT_S', 0.3)
+    stuck = types.SimpleNamespace(saveAsImageFileWithOptions=lambda options: bool(
+        Path(options.filename).write_text('png of something else')))
+    [operation] = [adaptive(10, 'A')]
+    assert pictures._draw(stuck, {'10': operation}, ['10'], tmp_path / 'p.png') is False
+
+
+def test_only_the_part_is_shown_and_linked_designs_are_left_alone():
+    part, stock = f.body('Part', (0, 0, 0, 1, 1, 1)), f.body('Stock', (0, 0, 0, 2, 2, 1))
+    vise = types.SimpleNamespace(name='Vise:1', isLightBulbOn=True)
+    jaw = f.body('Jaw', (0, 0, 0, 1, 1, 1))
+    linked = f.Document(f.DataFile(1, []), [], bodies=[jaw])
+    doc = f.Document(f.DataFile(1, []), [f.setup(1, 'S', [adaptive(10, 'A')], models=[part, jaw])],
+                     bodies=[part, stock], occurrences=[vise], linked=[linked.root])
+    part.parentComponent, jaw.parentComponent = doc.root, linked.root
+    part.assemblyContext = jaw.assemblyContext = None
+    light = object()
+    library = types.SimpleNamespace(appearances=types.SimpleNamespace(itemByName=lambda name: light))
+    app = types.SimpleNamespace(materialLibraries=types.SimpleNamespace(itemByName=lambda name: library))
+    pictures._show_only_the_part(app, doc, doc.products.itemByProductType('CAMProductType'))
+    assert (part.isLightBulbOn, stock.isLightBulbOn, vise.isLightBulbOn) == (True, False, False)
+    assert part.appearance is light and not hasattr(jaw, 'appearance')
 
 
 # --- notes, names, report -----------------------------------------------------------
@@ -303,7 +350,8 @@ def an_area(**more):
     step = {'method': 'Rough', 'tool': '1/2 in bull', 'figures': 'F100', 'times': 1}
     return {'id': 'area:rough:1', 'title': 'Roughing', 'kind': 'rough', 'status': 'changed',
             'sure': True, 'before': [step], 'now': [{**step, 'figures': 'F80'}], 'also': [],
-            'edits': 1, 'names': ['Rough <1>'], 'timeBefore': 60, 'timeNow': 90,
+            'edits': 1, 'switched': '', 'names': ['Rough <1>'],
+            'paths': {'before': [], 'after': []}, 'timeBefore': 60, 'timeNow': 90,
             'facts': {w: {'cutters': [], 'numbered': [], 'sizes': {}, 'methods': [], 'steps': 1, 'drillSpeed': None,
                           'setups': []} for w in ('before', 'now')}, **more}
 
@@ -333,6 +381,15 @@ def test_notes_are_kept_for_the_next_time(home):
     assert again.notes == {'area:rough:1': {'text': 'chatter'}}
     actions.set_note(again, 'area:rough:1', '')
     assert again.notes == {}
+
+
+def test_notes_survive_an_update_that_reads_more(home):
+    first = State()
+    actions.show_comparison(first, COMPARISON, [])
+    actions.set_note(first, 'area:rough:1', 'chatter')
+    again = State()
+    actions.show_comparison(again, {**COMPARISON, 'base': 'read-differently'}, [])
+    assert again.notes == {'area:rough:1': {'text': 'chatter'}}
 
 
 def test_report_name_is_one_windows_accepts():

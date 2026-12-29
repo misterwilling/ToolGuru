@@ -73,7 +73,7 @@ def test_an_operation_that_changed_sides_is_told_by_what_it_cuts_now():
                     [op(4, 'Flat A', 'flat', 1), op(82, 'Flat A (2)', 'flat', 1, axis=DOWN)])
     assert {a['title']: a['names'] for a in result['areas']} == {
         'Flats (+Z side)': ['Flat A'], 'Flats (−Z side)': ['Flat A (2)']}
-    assert result['check'] == ['Now cut from the other side (−Z → +Z), whatever the name says: “Flat A”.']
+    assert result['check'] == ['Now cut from another side (−Z → +Z), whatever the name says: “Flat A”.']
 
 
 def test_milling_replaces_a_drill_only_with_a_reason_to_think_so():
@@ -159,8 +159,77 @@ def test_a_long_program_is_cut_short_openly_and_never_a_reason():
     assert len(comparison['summary']['areas']) == 40
     least = comparison['summary']['areas'][0]
     page = report.build(comparison, {least['id']: {'text': 'broke'}}, [], report.LEVELS - 1)
-    assert page.count('class="tag replaced"') == 9   # the cap of the shortest report
-    assert '<b>Why:</b> broke' in page and 'Also changed, without room here:' in page
+    assert page.count('class="card"') == 9   # the cap of the shortest report
+    assert '<b>Why:</b> broke' in page and 'Only in the table on page 1:' in page
+
+
+def test_reused_ids_do_not_chain_places_together():
+    places = [[n * 2, 0, 1, n * 2 + 1, 1, 1] for n in range(4)]
+    names = [f'Pocket {c}' for c in ('alpha', 'beta', 'gamma', 'delta')]
+    result = summed([op(n, names[n], 'contour2d', 2, [places[n]]) for n in range(3)],
+                    [op(n, names[n + 1], 'contour2d', 2, [places[n + 1]]) for n in range(3)])
+    assert sorted(a['status'] for a in result['areas'] if a['status'] != 'changed') == ['gone', 'new']
+
+
+def test_a_front_and_a_back_pocket_of_one_outline_stay_apart():
+    front, back = [4, 4, 1.8, 6, 6, 2], [4, 4, 0, 6, 6, 0.2]
+    old = [op(1, 'Front', 'contour2d', 2, [front]), op(2, 'Back', 'contour2d', 2, [back], axis=DOWN)]
+    result = summed(old, [op(1, 'Front', 'contour2d', 1, [front]), old[1]])
+    assert table(result) == {'Front': ('replaced', ['Contour'], ['Contour'])}
+
+
+def test_rebuilt_setups_with_one_more_are_not_all_new():
+    before = program(op(1, 'Rough', 'adaptive', 1))
+    after = program(op(9, 'Rough', 'adaptive', 1))
+    after['setups'][0].update(id='x', name='Op1')
+    after['setups'].append({**after['setups'][0], 'id': 'y', 'name': 'Op2',
+                            'operations': [op(10, 'Slot wall', 'contour2d', 2, [SLOT])]})
+    areas_ = compare.compare(before, after)['summary']['areas']
+    assert [(a['title'], a['status']) for a in areas_] == [('Slot wall', 'new')]
+
+
+def test_an_operation_dragged_to_another_setup_was_moved():
+    def two(first, second):
+        made = program(*first)
+        made['setups'].append({**made['setups'][0], 'id': 't', 'name': 'Setup2', 'operations': second})
+        return made
+    slot, rough = op(1, 'Slot wall', 'contour2d', 2, [SLOT]), op(2, 'Rough', 'adaptive', 1)
+    [area] = compare.compare(two([slot], [rough]), two([], [rough, slot]))['summary']['areas']
+    assert (area['title'], area['status']) == ('Slot wall', 'changed')
+    assert area['also'][0] == 'Moved from setup “Setup1” to “Setup2”'
+
+
+def test_switched_on_is_not_new_and_switched_off_is_not_gone():
+    slot = op(1, 'Slot wall', 'contour2d', 2, [SLOT])
+    off = {**slot, 'suppressed': True}
+    on = summed([off], [slot])
+    assert summary.headlines(on)[-1] == ('Switched on', 'Slot wall: it was in the older version, but suppressed.')
+    assert on['check'] == ['Switched on again: Slot wall.']
+    assert summary.headlines(summed([slot], [off]))[-1][0] == 'Switched off'
+
+
+def test_a_deeper_cut_is_told_beside_a_new_tool():
+    old, new = (op(1, 'Slot wall', 'contour2d', t, [SLOT], bottomHeight_offset=d) for t, d in ((1, 0), (2, -0.1)))
+    [area] = (result := summed([old], [new]))['areas']
+    assert area['status'] == 'replaced' and area['also'] == ['bottomHeight_offset 0 in → -0.1 in']
+    assert result['check'] == ['“Slot wall”: bottomHeight_offset 0 in → -0.1 in.']
+
+
+def test_an_edited_pattern_is_told():
+    def pattern(count):
+        return {**op(5, 'Six up', 'pattern', ''), 'settings': {
+            'n': {'t': 'Instances', 's': True, 'v': count, 'e': str(count), 'w': True}}}
+    assert summed([pattern(4)], [pattern(6)])['check'] == ['Pattern “Six up”: instances 4 → 6.']
+
+
+def test_a_renumbered_tool_is_not_no_change(monkeypatch):
+    monkeypatch.setitem(TOOLS, '77', cutter(77, 'flat end mill', 0.25))
+    [area] = summed([op(1, 'Slot wall', 'contour2d', 2, [SLOT])], [op(1, 'Slot wall', 'contour2d', 77, [SLOT])])['areas']
+    assert area['also'][0].startswith('tool T2 ')
+
+
+def test_milling_a_bigger_hole_is_no_warning():
+    assert summed([], [op(1, '20mm hole', 'bore', 2, [HOLE])])['check'] == []
 
 
 @pytest.mark.parametrize('size, unit, shown', [

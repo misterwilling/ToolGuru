@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProgramFile, Version } from './types'
-import { firstChoice, hiddenCount, isAppState, fileLabel, stepText } from './utils'
+import { firstChoice, hiddenCount, isAppState, fileLabel, saversTell, stepText } from './utils'
 
 const version = (n: number, extra: Partial<Version> = {}): Version => ({
   version: n, saved_by: 'A', saved_on: '', comment: '', suggested: false, ...extra,
@@ -41,7 +41,14 @@ describe('stepText', () => {
 
 describe('hiddenCount', () => {
   it('does not count changes that only have a note', () => {
-    expect(hiddenCount({ a: { hidden: true }, b: { text: 'why' } })).toBe(1)
+    expect(hiddenCount([{ id: 'a' }, { id: 'b' }], { a: { hidden: true }, b: { text: 'why' }, gone: { hidden: true } })).toBe(1)
+  })
+})
+
+describe('saversTell', () => {
+  it('is false when Fusion names one person for every save', () => {
+    expect(saversTell([version(2), version(1)])).toBe(false)
+    expect(saversTell([version(2), version(1, { saved_by: 'B' })])).toBe(true)
   })
 })
 

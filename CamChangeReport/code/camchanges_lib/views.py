@@ -1,56 +1,70 @@
-"""Which pictures to take, worked out from the comparison. Pure Python."""
+"""Which pictures to take, worked out from the comparison. Pure Python.
+
+One pair for each area worth it, with the toolpaths of that area before and
+now from one shared view, and one of the part if the part itself changed.
+"""
 
 from __future__ import annotations
 
 import math
 
-MAX_PAIRS = 2           # a short report has no room for more
-_WHOLE = 0.85           # a body this much of the whole part is already shown
+CAD = 'cad'             # the id of the pair without toolpaths
+MOST = 10               # areas with a picture; more would not fit in the report
+# Where the way in cuts too, or keeps clear of an edge. Elsewhere it hides the passes.
+_LEADS_TELL = ('outside', 'wall', 'edge')
+_MARGIN = 1.15          # around what is cut
+_CONTEXT = 0.3          # a small feature is shown with this much of the part
 # From the front, right and above: the usual "iso" corner view.
-_DIRECTION = (1 / math.sqrt(3), -1 / math.sqrt(3), 1 / math.sqrt(3))
+_CORNER = (1 / math.sqrt(3), -1 / math.sqrt(3), 1 / math.sqrt(3))
+_TILT = (0.3, 0.4)      # right and up off the tool axis, so that depth shows
 
 
 def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
-    """Each picture pair: a title, which sides exist, and the one camera both
-    sides share."""
-    old = {b['key']: b for b in before['design']['bodies'] if b['box'] and b['visible']}
-    new = {b['key']: b for b in after['design']['bodies'] if b['box'] and b['visible']}
-    if not old and not new:
-        return []
-    # What the setups machine, or everything when they do not say.
+    """Each pair: an id, the one camera both sides share, and for each side the
+    operations to show, or the reason there can be no picture."""
     parts = [s['part'] for side in (before, after) for s in side.get('setups', [])
              if s.get('part')]
-    whole = _union(parts or [b['box'] for b in list(old.values()) + list(new.values())])
-    changed = [e for s in comparison['sections'] if s['id'] == 'bodies' for e in s['entries']]
-    cad = comparison['summary']['cad']
-    # Two pictures of a part that is the same tell nothing.
-    pairs = [{'title': 'Whole part', 'sides': ['before', 'after'], 'camera': _camera(whole)}
-             ] if cad['part'] else []
-
-    def size(entry: dict) -> float:
-        key = entry['id'].removeprefix('body:')
-        return max((_diagonal(b[key]['box']) for b in (old, new) if key in b), default=0)
-    changed.sort(key=size, reverse=True)
-    most = MAX_PAIRS if cad['part'] else 1
-    for entry in changed:
-        if len(pairs) >= most:
-            break
-        key = entry['id'].removeprefix('body:')
-        sides = [side for side, bodies in (('before', old), ('after', new)) if key in bodies]
-        if not sides:
-            continue
-        box = _union([bodies[key]['box'] for bodies in (old, new) if key in bodies])
-        both = _diagonal(_union([box, whole]))
-        if pairs and min(_diagonal(box), _diagonal(whole)) >= _WHOLE * both:
-            continue
-        camera = _camera(box)
-        if any(pair['camera'] == camera for pair in pairs):
-            continue   # a copy in the same place gives the same picture
-        # Shown from both versions even when the body is only in one: the
-        # empty place is the point.
-        pairs.append({'title': entry['title'], 'sides': ['before', 'after'],
-                      'camera': camera})
+    # What the setups machine, or everything when they do not say.
+    whole = parts or [b['box'] for side in (before, after) for b in side['design']['bodies']
+                      if b['box'] and b['visible']]
+    if not whole:
+        return []
+    part = _union(whole)
+    pairs = [{'id': CAD, 'camera': _camera(part, None), 'operations': {'before': [], 'after': []},
+              'toolpaths': False, 'leads': False, 'missing': {}}] if comparison['summary']['cad']['part'] else []
+    for area in ranked(comparison['summary']['areas'])[:MOST]:
+        paths = area['paths']
+        boxes = [box for side in paths.values() for path in side for box in path['boxes']]
+        missing = {side: 'its toolpath is out of date or missing' for side, found in paths.items()
+                   if found and any(p['state'] != 'valid' for p in found)}
+        pairs.append({
+            'id': area['id'], 'camera': _camera(_union(boxes) if boxes else part, _axis(paths), part),
+            'operations': {side: [p['id'] for p in found] if side not in missing else []
+                           for side, found in paths.items()},
+            'toolpaths': True, 'leads': area['kind'] in _LEADS_TELL, 'missing': missing})
     return pairs
+
+
+def ranked(areas: list[dict]) -> list[dict]:
+    """The areas a picture says something about, the best first."""
+    def worth(area: dict) -> tuple:
+        return (area['kind'] != 'edge', area['status'] in ('new', 'gone'),
+                abs(len(area['now']) - len(area['before'])),
+                abs((area['timeNow'] or 0) - (area['timeBefore'] or 0)))
+    return sorted((a for a in areas if tells(a)), key=worth, reverse=True)
+
+
+def tells(area: dict) -> bool:
+    """A hole is one thin line whatever makes it, and a flat the same rows over the same
+    face with any tool, unless it is new or gone."""
+    return area['kind'] not in ('hole', 'point') and (
+        area['kind'] != 'flat' or area['status'] in ('new', 'gone'))
+
+
+def _axis(paths: dict[str, list[dict]]) -> list[float] | None:
+    """Where the tool comes from most often now, or before when nothing cuts now."""
+    axes = [tuple(p['axis']) for p in paths['after'] or paths['before'] if p['axis']]
+    return list(max(axes, key=axes.count)) if axes else None
 
 
 def _union(boxes: list[list[float]]) -> list[float]:
@@ -58,13 +72,23 @@ def _union(boxes: list[list[float]]) -> list[float]:
             + [max(b[k + 3] for b in boxes) for k in range(3)])
 
 
-def _diagonal(box: list[float]) -> float:
-    return math.dist(box[:3], box[3:])
-
-
-def _camera(box: list[float]) -> dict:
-    size = max(_diagonal(box), 0.1)
+def _camera(box: list[float], axis: list[float] | None, part: list[float] | None = None) -> dict:
+    size = max(math.dist(box[:3], box[3:]) * _MARGIN, 0.1)
+    if part:
+        size = max(size, math.dist(part[:3], part[3:]) * _CONTEXT)
     target = [(box[k] + box[k + 3]) / 2 for k in range(3)]
-    return {'target': target,
-            'eye': [target[k] + _DIRECTION[k] * size * 3 for k in range(3)],
-            'extent': size * 1.05}
+    if axis is None:
+        way, up = _CORNER, (0.0, 0.0, 1.0)
+    else:
+        up = (0.0, 0.0, 1.0) if abs(axis[2]) < 0.9 else (0.0, 1.0, 0.0)
+        right = _cross(up, axis)
+        # Seen from a little to the right and above of the tool axis.
+        way = tuple(axis[k] + _TILT[0] * right[k] + _TILT[1] * up[k] for k in range(3))
+        length = math.hypot(*way)
+        way = tuple(v / length for v in way)
+    return {'target': target, 'eye': [target[k] + way[k] * size * 3 for k in range(3)],
+            'up': list(up), 'extent': size}
+
+
+def _cross(a: tuple | list, b: tuple | list) -> tuple[float, float, float]:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import shutil
 import traceback
 from pathlib import Path
 
@@ -95,7 +96,8 @@ def _on_html_event(args: adsk.core.HTMLEventArgs) -> None:
             args.returnData = json.dumps({'error': f'Unknown action: {args.action}'})
             return
         if not _comparing:   # while comparing, clicks only refresh the view
-            actions.begin(state)
+            if args.action not in ('set_note', 'set_hidden'):   # typing keeps what was said
+                actions.begin(state)
             handler(json.loads(args.data or '{}'))
         args.returnData = json.dumps(_view())
     except Exception:
@@ -179,7 +181,8 @@ def _on_step(args: adsk.core.CustomEventArgs) -> None:
 
 
 def _make_report(data: dict) -> None:
-    if state.comparison:
+    if state.comparison and not state.progress:
+        state.progress = 'Making the PDF. Fusion will not respond for a moment.'
         adsk.core.Application.get().fireCustomEvent(REPORT_EVENT_ID, '')
 
 
@@ -193,21 +196,23 @@ def _on_make_report(args: adsk.core.CustomEventArgs) -> None:
         if dialog.showSave() != adsk.core.DialogResults.DialogOK:
             return
         target = Path(dialog.filename)
-        page = state.folder / 'report.html'
+        page, made = state.folder / 'report.html', state.folder / 'report.pdf'
         browser = pdf.find_browser()
         printed = False
         for level in range(report.LEVELS):
             page.write_text(report.build(state.comparison, state.notes, state.pictures, level),
                             encoding='utf-8')
-            printed = bool(browser) and pdf.print_page(browser, page, target)
-            if not printed or pdf.pages(target) <= report.MAX_PAGES:
+            printed = bool(browser) and pdf.print_page(browser, page, made)
+            if not printed or pdf.pages(made) <= report.MAX_PAGES:
                 break
         if printed:
-            os.startfile(target)
+            # Only now, so that a failure leaves an earlier report of that name alone.
+            shutil.copyfile(made, target)
             state.notice = f'Saved {target.name}.'
-            if pdf.pages(target) > report.MAX_PAGES:
+            if pdf.pages(made) > report.MAX_PAGES:
                 state.notice += (f' It is longer than {report.MAX_PAGES} pages: leave areas out or '
                                  'shorten the reasons to bring it down.')
+            os.startfile(target)
         else:
             os.startfile(page)
             state.error = ('The PDF could not be made. The report was opened as a web page '
@@ -216,7 +221,9 @@ def _on_make_report(args: adsk.core.CustomEventArgs) -> None:
         _log_failure('making the report')
         state.error = ('The report could not be saved. If a PDF of that name is open, '
                        'close it and try again.')
-    _push()
+    finally:
+        state.progress = ''
+        _push()
 
 
 _handlers = {

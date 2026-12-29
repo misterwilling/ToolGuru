@@ -30,9 +30,13 @@ def save_fingerprint(folder: Path, snapshot: dict) -> Path:
 
 def load_notes(folder: Path, before: str) -> dict[str, dict]:
     """Notes written while comparing with the older state `before` (its
-    content id), so they are found again however that state is opened."""
+    content id), so they are found again however that state is opened. Without any,
+    the last ones typed for this program: an update of the add-in that reads more
+    gives the same state another content id."""
     path = _notes_path(folder, before)
-    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    if not path.exists():
+        path = max(folder.glob('notes-*.json'), key=lambda p: p.stat().st_mtime, default=None)
+    return json.loads(path.read_text(encoding='utf-8')) if path else {}
 
 
 def save_notes(folder: Path, before: str, notes: dict[str, dict]) -> None:

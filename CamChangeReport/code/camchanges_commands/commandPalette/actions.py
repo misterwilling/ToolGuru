@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import re
+from pathlib import Path
 
 from camchanges_lib import store
 from camchanges_lib.report import summary_lines
@@ -25,16 +26,25 @@ def view(state: State) -> dict:
         'headlines': headlines(state.comparison['summary'], {
             id_ for id_, note in state.notes.items() if note.get('hidden')})
         if state.comparison else [],
-        'pictures': len(state.pictures),
+        'pictures': {p['id']: {side: _address(p[side]) for side in ('before', 'after')}
+                     for p in state.pictures},
         'notes': state.notes,
     }
+
+
+def _address(shot: str | None) -> str:
+    """For the page to show it. The files keep their names, so the time tells a new one."""
+    path = Path(shot) if shot else None
+    if not path or path.suffix != '.png' or not path.exists():
+        return ''
+    return f'{path.as_uri()}?{path.stat().st_mtime_ns}'
 
 
 def _shown(comparison: dict) -> dict:
     """What the palette lists: the same areas as the report."""
     summary = comparison['summary']
     return {**{k: comparison[k] for k in ('job', 'before', 'after', 'warnings')},
-            'areas': [{k: v for k, v in a.items() if k != 'facts'} for a in summary['areas']],
+            'areas': [{k: v for k, v in a.items() if k not in ('facts', 'paths')} for a in summary['areas']],
             'check': summary['check']}
 
 

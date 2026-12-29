@@ -1,60 +1,150 @@
-"""FUSION: take the planned pictures of the open document."""
+"""FUSION: take the planned pictures in a copy that is closed without saving.
+
+Which toolpaths show is part of a document, so nothing here may run in one that
+the user has open.
+"""
 
 from __future__ import annotations
 
+import hashlib
+import time
 from pathlib import Path
 
 import adsk
+import adsk.cam
 import adsk.core
+import adsk.fusion
 
-from camchanges_lib import read_design
-from camchanges_lib.guarded import items
+from camchanges_lib import read_cam, read_design
+from camchanges_lib.guarded import items, quiet, short_type
 
-_WIDTH, _HEIGHT = 1100, 800
-_DESIGN_WORKSPACE = 'FusionSolidEnvironment'
+# Lines are always one pixel wide, so a small picture has the thicker ones.
+_WIDTH, _HEIGHT = 560, 420
+_WAIT_S = 4.0            # for Fusion to draw; it usually takes half a second
+_WORKSPACE = 'CAMEnvironment'
+# Checkboxes in Fusion itself, not in a document, so they are always put back.
+_RAPIDS = ('IronShowHideToolpathMovesLinks', 'IronShowHideToolpathMovesConnection')
+_LEADS = 'IronShowHideToolpathMovesLeads'   # also the ramps into the material
 
 
-def take(app: adsk.core.Application, doc: adsk.core.Document, side: str,
-         plan: list[dict], folder: Path, hide_sketches: bool) -> dict[int, str]:
-    """Pictures by their place in the plan. The model is shown in the Design workspace, without
-    toolpaths over it, and the view and workspace are put back. `hide_sketches` switches them
-    off in the document for good, so only for one that is closed without saving."""
-    if not doc.isActive:
-        doc.activate()
-    workspaces = app.userInterface.workspaces
-    came_from = app.userInterface.activeWorkspace.id
-    if came_from != _DESIGN_WORKSPACE:
-        workspaces.itemById(_DESIGN_WORKSPACE).activate()
-    if hide_sketches:
-        _hide_sketches(doc)
-    viewport = app.activeViewport
-    original = viewport.camera
+def take(app: adsk.core.Application, copy: adsk.core.Document, side: str,
+         plan: list[dict], folder: Path) -> dict[int, str]:
+    """Pictures by their place in the plan. One that Fusion did not draw is left out."""
+    ui = app.userInterface
+    copy.activate()
+    came_from = ui.activeWorkspace.id
+    boxes = {k: definition.controlDefinition for k in (*_RAPIDS, _LEADS)
+             if (definition := ui.commandDefinitions.itemById(k))}
+    was = {k: box.isChecked for k, box in boxes.items()}
     taken = {}
     try:
+        if came_from != _WORKSPACE:
+            ui.workspaces.itemById(_WORKSPACE).activate()
+        ui.activeSelections.clear()
+        cam = read_cam.cam_product(copy)
+        _show_only_the_part(app, copy, cam)
+        operations = {str(o.operationId): o for o in items(cam.allOperations)}
         for number, pair in enumerate(plan):
-            if side not in pair['sides']:
+            wanted = pair['operations'][side]
+            if any(id_ not in operations for id_ in wanted) or not wanted and pair['toolpaths']:
                 continue
-            _aim(viewport, pair['camera'])
-            adsk.doEvents()   # let Fusion draw the model before the picture
+            for k, box in boxes.items():
+                box.isChecked = k == _LEADS and pair['leads']
             path = folder / f'{side}-{number}.png'
             path.unlink(missing_ok=True)
-            if viewport.saveAsImageFile(str(path), _WIDTH, _HEIGHT) and path.exists():
+            _aim(app.activeViewport, pair['camera'])
+            if _draw(app.activeViewport, operations, wanted, path):
                 taken[number] = str(path)
     finally:
-        original.isSmoothTransition = False
-        viewport.camera = original
-        if came_from != _DESIGN_WORKSPACE:
-            workspaces.itemById(came_from).activate()
+        for k, box in boxes.items():
+            box.isChecked = was[k]
+        if came_from != _WORKSPACE:
+            ui.workspaces.itemById(came_from).activate()
     return taken
 
 
-def _hide_sketches(doc: adsk.core.Document) -> None:
-    """Only in the document itself. A linked design is shared with every other
-    document that uses it, so changing it here changes it for the user."""
-    design = read_design.design_of(doc)
-    for component in items(design.allComponents if design else None):
-        if component.parentDesign.parentDocument == doc:
+def _draw(viewport: adsk.core.Viewport, operations: dict, wanted: list[str], path: Path) -> bool:
+    """Fusion can still show the last picture for a while, which would be a wrong one
+    that looks right. So this waits for a steady view without toolpaths, then for
+    another steady one with them."""
+    for operation in operations.values():
+        if operation.isLightBulbOn:
+            operation.isLightBulbOn = False
+    plain = _steady(viewport, path, None)
+    if not wanted:
+        return bool(plain)
+    for id_ in wanted:
+        operations[id_].isLightBulbOn = True
+    return bool(plain and _steady(viewport, path, plain))
+
+
+def _steady(viewport: adsk.core.Viewport, path: Path, other_than: str | None) -> str:
+    """Save until the picture stays the same. '' when it does not in time."""
+    until, last, same = time.monotonic() + _WAIT_S, '', 0
+    while time.monotonic() < until:
+        adsk.doEvents()
+        time.sleep(0.05)
+        now = _save(viewport, path)
+        same = same + 1 if now == last else 0
+        last = now
+        if same >= 2 and now != other_than:
+            return now
+    return ''
+
+
+def _save(viewport: adsk.core.Viewport, path: Path) -> str:
+    options = adsk.core.SaveImageFileOptions.create(str(path))
+    options.width, options.height = _WIDTH, _HEIGHT
+    options.isAntiAliased = options.isBackgroundTransparent = True
+    if not viewport.saveAsImageFileWithOptions(options):
+        raise RuntimeError('Fusion did not save a picture')
+    return hashlib.md5(path.read_bytes()).hexdigest()
+
+
+def _show_only_the_part(app: adsk.core.Application, copy: adsk.core.Document,
+                        cam: adsk.cam.CAM) -> None:
+    """Hide the fixture, the machine and the sketches. A linked design is shared
+    with every other document that uses it, so nothing inside one is touched."""
+    for setup in items(cam.setups):
+        manager = quiet(lambda: setup.visibilityManager)
+        if manager:
+            manager.machineVisible = False
+    design = read_design.design_of(copy)
+    if design is None:
+        return
+    for component in items(design.allComponents):
+        if _is_own(component, copy):
             component.isSketchFolderLightBulbOn = False
+    models = [m for s in items(cam.setups) for m in items(quiet(lambda: s.models))]
+    bodies = [m for m in models if short_type(m) == 'BRepBody']
+    if not models:
+        return   # everything is the part
+    root = design.rootComponent
+    shown = {_top_occurrence(m) for m in models}
+    for occurrence in items(root.occurrences):
+        if occurrence.name not in shown:
+            occurrence.isLightBulbOn = False
+    light = quiet(lambda: app.materialLibraries.itemByName('Fusion Appearance Library')
+                  .appearances.itemByName('Plastic - Matte (White)'))
+    for component in [root] + list({b.parentComponent.id: b.parentComponent for b in bodies}.values()):
+        if not _is_own(component, copy):
+            continue
+        parts = {b.name for b in bodies if b.parentComponent.id == component.id}
+        for body in items(component.bRepBodies):
+            if body.name not in parts:
+                body.isLightBulbOn = False
+            elif light:
+                body.appearance = light   # on the usual dark grey the paths do not show
+
+
+def _is_own(component: adsk.fusion.Component, copy: adsk.core.Document) -> bool:
+    return component.parentDesign.parentDocument == copy
+
+
+def _top_occurrence(model: object) -> str:
+    """The name of the occurrence in the root that holds it, '' for the root itself."""
+    held = model if short_type(model) == 'Occurrence' else quiet(lambda: model.assemblyContext)
+    return held.fullPathName.split('+')[0] if held else ''
 
 
 def _aim(viewport: adsk.core.Viewport, view: dict) -> None:
@@ -64,7 +154,7 @@ def _aim(viewport: adsk.core.Viewport, view: dict) -> None:
     camera.cameraType = adsk.core.CameraTypes.OrthographicCameraType
     camera.target = adsk.core.Point3D.create(*view['target'])
     camera.eye = adsk.core.Point3D.create(*view['eye'])
-    camera.upVector = adsk.core.Vector3D.create(0, 0, 1)
+    camera.upVector = adsk.core.Vector3D.create(*view['up'])
     camera.setExtents(view['extent'], view['extent'])
     viewport.camera = camera
     viewport.refresh()

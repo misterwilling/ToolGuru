@@ -36,6 +36,7 @@ export interface Area {
   now: Step[]
   also: string[]
   names: string[]
+  switched: '' | 'on' | 'off'
 }
 
 export interface Comparison {
@@ -62,7 +63,8 @@ export interface AppState {
   comparison: Comparison | null
   summary: string[]
   headlines: [string, string][]
-  pictures: number
+  /** Addresses by area id; '' where there is no picture. */
+  pictures: Record<string, { before: string; after: string }>
   notes: Record<string, Note>
   theme: 'light' | 'dark'
 }

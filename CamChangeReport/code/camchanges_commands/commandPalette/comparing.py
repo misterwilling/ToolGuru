@@ -11,7 +11,10 @@ import time
 
 import adsk.core
 
-from camchanges_lib import compare, pictures, store, versions, views
+from camchanges_lib import compare, pictures, read_cam, store, versions, views
+
+
+_STEPS = 5
 
 
 class Comparing:
@@ -25,6 +28,7 @@ class Comparing:
         self.folder = store.job_dir(self.now.dataFile.id)
         self.old: adsk.core.Document | None = None
         self.opened_here = False
+        self.copy: adsk.core.Document | None = None   # only for pictures
         self.old_file = self._describe_old(app)
         self.before: dict = {}
         self.after: dict = {}
@@ -33,16 +37,17 @@ class Comparing:
         self.taken: dict[str, dict[int, str]] = {'before': {}, 'after': {}}
         self.log: list[str] = [f"source: {source['kind']}"]
         self.steps = [
-            ('Opening the older version…', self._open),
-            ('Reading the older version…', self._read_before),
-            ('Reading your version…', self._read_after),
-            ('Taking pictures of the older version…', self._pictures_before),
-            ('Taking pictures of your version…', self._pictures_after),
+            ('opening the older version…', self._open),
+            ('reading the older version…', self._read_before),
+            ('reading your version…', self._read_after),
+            ('taking pictures of the older version…', self._pictures_before),
+            ('taking pictures of your version…', self._pictures_after),
         ]
 
     @property
     def next_label(self) -> str:
-        return self.steps[0][0] if self.steps else ''
+        number = _STEPS - len(self.steps) + 1
+        return f'Step {number} of {_STEPS}: {self.steps[0][0]}' if self.steps else ''
 
     def step(self, app: adsk.core.Application) -> bool:
         """Run one step. True while there are more."""
@@ -55,16 +60,21 @@ class Comparing:
         return bool(self.steps)
 
     def result_pictures(self) -> list[dict]:
-        return [{'title': pair['title'], 'before': self.taken['before'].get(n),
-                 'after': self.taken['after'].get(n)}
+        """For each side a file, or in words why there is none."""
+        return [{'id': pair['id'], **{side: self.taken[side].get(n) or pair['missing'].get(side)
+                                      for side in ('before', 'after')}}
                 for n, pair in enumerate(self.plan)
                 if n in self.taken['before'] or n in self.taken['after']]
 
     def clean_up(self) -> None:
-        """Close the older state if it was opened for this. Never saves."""
-        if self.opened_here and self.old is not None and self.old.isValid:
-            self.old.close(False)
-        self.opened_here = False
+        """Close what was opened for this. Never saves."""
+        opened = [self.copy] + ([self.old] if self.opened_here else [])
+        self.copy, self.opened_here = None, False
+        for doc in opened:
+            if doc is not None and doc.isValid:
+                doc.close(False)
+        if self.now.isValid and not self.now.isActive:
+            self.now.activate()
 
     def write_log(self) -> None:
         """What happened, for finding out why something went wrong. Stays on
@@ -83,7 +93,7 @@ class Comparing:
         if self.source['kind'] == 'version':
             number = int(self.source['version'])
             listed = next((v for v in versions.numbered(file, '') if v['version'] == number), {})
-            found.update(label=f'Version {number}', saved_by=listed.get('saved_by', ''),
+            found.update(label=f'Version {number}', saved_by=found['saved_by'] or listed.get('saved_by', ''),
                          saved_on=listed.get('saved_on', ''))
         elif self.source.get('time'):
             found['saved_on'] = versions.date_text(self._when())
@@ -149,23 +159,40 @@ class Comparing:
 
     def _pictures_after(self, app: adsk.core.Application) -> None:
         self.taken['after'] = self._pictures(app, self.now, 'after')
+        self.clean_up()
+        if self.plan and self.now.isModified:
+            self.comparison['warnings'].append(
+                'The pictures of your version show it as last saved, without your unsaved edits.')
 
     def _pictures(self, app: adsk.core.Application, doc: adsk.core.Document, side: str
                   ) -> dict[int, str]:
         """A report without pictures is still worth having, so a failure here
         is told and does not stop the comparison."""
-        # The user's own documents keep their display as it is.
-        hide_sketches = self.opened_here and doc == self.old
+        due = [p for p in self.plan if p['operations'][side] or not p['toolpaths']]
+        if not due:
+            return {}
         folder = self.folder / 'pictures'
         folder.mkdir(exist_ok=True)
         try:
-            taken = pictures.take(app, doc, side, self.plan, folder, hide_sketches)
-        except RuntimeError as error:
+            taken = pictures.take(app, self._own_copy(app, doc), side, self.plan, folder)
+        except (RuntimeError, versions.CannotCompare, read_cam.NoProgram) as error:
             self.log.append(f'pictures {side} failed: {error}')
             taken = {}
-        self.log.append(f'pictures {side}: {len(taken)} of {len(self.plan)}')
-        if len(taken) < len(self.plan):
+        self.log.append(f'pictures {side}: {len(taken)} of {len(due)}')
+        if len(taken) < len(due):
             name = 'older' if side == 'before' else 'current'
             self.comparison['warnings'].append(
                 f'Fusion did not give every picture of the {name} version.')
         return taken
+
+    def _own_copy(self, app: adsk.core.Application, doc: adsk.core.Document
+                  ) -> adsk.core.Document:
+        """Showing toolpaths marks a document as modified, so the user's own are
+        never used: the same version is opened once more."""
+        if doc == self.old and self.opened_here:
+            return doc
+        number = doc.dataFile.versionNumber
+        if doc == self.old and number == self.now.dataFile.versionNumber:
+            raise versions.CannotCompare('the older one has no version number of its own')
+        self.copy = versions.open_numbered(app, self.now, number)
+        return self.copy

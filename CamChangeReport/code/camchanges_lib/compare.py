@@ -161,8 +161,9 @@ def _setups(context: _Context) -> list[dict]:
     setup_pairs = matching.pair_up(
         old, new, [lambda s: s['id'], lambda s: s['name']],
         lambda a, b: True)
-    if not setup_pairs and len(old) == len(new):   # rebuilt: by their order
-        setup_pairs = [(i, i, 2) for i in range(len(new))]
+    left = [i for i in range(len(old)) if i not in {p[0] for p in setup_pairs}]
+    right = [j for j in range(len(new)) if j not in {p[1] for p in setup_pairs}]
+    setup_pairs += [(i, j, 2) for i, j in zip(left, right)]   # rebuilt: by their order
     partner = {j: i for i, j, _ in setup_pairs}
     old_ops = [{**op, 'setup': i} for i, s in enumerate(old) for op in s['operations']]
     new_ops = [{**op, 'setup': j} for j, s in enumerate(new) for op in s['operations']]

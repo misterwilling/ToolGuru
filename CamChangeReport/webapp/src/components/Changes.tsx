@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Area, Note, Step } from '../types'
 import { stepText } from '../utils'
 
@@ -8,61 +8,73 @@ export interface Marks {
   setHidden: (id: string, hidden: boolean) => void
 }
 
-/** The reason box and the leave-out switch of one change. */
-function MarkControls({ id, label, marks }: { id: string; label: string; marks: Marks }) {
+/** A text box that saves itself after a pause and when it is left. */
+function NoteBox({ id, marks, max, label, placeholder }: {
+  id: string; marks: Marks; max: number; label: string; placeholder: string
+}) {
   const saved = marks.notes[id]?.text ?? ''
-  const hidden = marks.notes[id]?.hidden === true
-  const [open, setOpen] = useState(false)
   const [text, setText] = useState(saved)
-  if (hidden) {
-    return <button className="link" onClick={() => marks.setHidden(id, false)}>Put back</button>
-  }
+  const [typed, setTyped] = useState(false)
+  const changed = text.trim() !== saved
+  const save = () => { if (changed) marks.setNote(id, text) }
+  useEffect(() => {
+    if (!changed) return
+    const timer = setTimeout(save, 800)
+    return () => clearTimeout(timer)
+  }, [text])
   return (
-    <div className="marks">
-      {open || saved
-        ? <textarea rows={2} maxLength={200} value={text} autoFocus={open && !saved} aria-label={`Reason for ${label}`}
-            placeholder="Why did you change this?" onChange={(e) => setText(e.target.value)}
-            onBlur={() => { if (text !== saved) marks.setNote(id, text); setOpen(false) }} />
-        : <button className="link" onClick={() => setOpen(true)}>Add reason</button>}
-      <button className="link quiet" onClick={() => marks.setHidden(id, true)}>Leave out</button>
+    <div className="note">
+      <textarea rows={2} maxLength={max} value={text} aria-label={label} placeholder={placeholder}
+        onChange={(e) => { setText(e.target.value); setTyped(true) }} onBlur={save} />
+      {typed && <small className="muted">{changed ? 'Saving…' : 'Saved'}</small>}
     </div>
   )
 }
 
 /** One note about the whole job, printed at the top of the report. */
 export function GeneralNote({ marks }: { marks: Marks }) {
-  const saved = marks.notes.general?.text ?? ''
-  const [text, setText] = useState(saved)
   return (
-    <label className="general">What the programmer should do from now on (optional, goes on page 1)
-      <textarea rows={2} maxLength={400} value={text} onChange={(e) => setText(e.target.value)}
-        onBlur={() => { if (text !== saved) marks.setNote('general', text) }} />
-    </label>
+    <div className="general">What the programmer should do from now on (optional, goes on page 1)
+      <NoteBox id="general" marks={marks} max={400} label="Note about the whole job" placeholder="" />
+    </div>
   )
 }
 
-const TAGS = { new: 'New', replaced: 'Replaced', changed: 'Edited', gone: 'Gone' }
+const TAGS = { new: 'New', replaced: '', changed: 'Edited', gone: 'Gone' }
 
-function Steps({ steps, empty }: { steps: Step[]; empty: string }) {
-  if (steps.length === 0) return <span className="muted">{empty}</span>
-  return <>{steps.map((step, i) => <div key={i} className="step">{stepText(step)}<small>{step.figures}</small></div>)}</>
+function Side({ label, steps, empty, picture }: { label: string; steps: Step[]; empty: string; picture?: string }) {
+  return (
+    <div>
+      <small className="muted">{label}</small>
+      {picture && <img src={picture} alt={`Toolpaths ${label.toLowerCase()}`} />}
+      {steps.length === 0 && <div className="muted">{empty}</div>}
+      {steps.map((step, i) => <div key={i} className="step">{stepText(step)}<small>{step.figures}</small></div>)}
+    </div>
+  )
 }
 
-export function AreaBlock({ area, marks }: { area: Area; marks: Marks }) {
+export function AreaBlock({ area, marks, pictures }: {
+  area: Area; marks: Marks; pictures?: { before: string; after: string }
+}) {
   const hidden = marks.notes[area.id]?.hidden === true
+  const tag = area.switched ? `Switched ${area.switched}` : TAGS[area.status]
   return (
     <div className={hidden ? 'entry left-out' : 'entry'}>
       <div className="entry-head">
         <h3>{area.title}</h3>
-        <span className={`tag ${area.status}`}>{TAGS[area.status]}</span>
-        {!area.sure && <span className="muted">likely</span>}
-        <MarkControls id={area.id} label={area.title} marks={marks} />
+        {tag && <span className={`tag ${area.status}`}>{tag}</span>}
+        {!area.sure && <span className="muted">likely match</span>}
+        <button className="link quiet" onClick={() => marks.setHidden(area.id, !hidden)}>
+          {hidden ? 'Put back' : 'Leave out'}
+        </button>
       </div>
       {!hidden && (
         <>
+          <NoteBox id={area.id} marks={marks} max={200} label={`Reason for ${area.title}`}
+            placeholder="Why did you change this? (optional)" />
           <div className="sides">
-            <div><small className="muted">Before</small><Steps steps={area.before} empty="Not there before" /></div>
-            <div><small className="muted">Now</small><Steps steps={area.now} empty="No operation found" /></div>
+            <Side label="Before" steps={area.before} empty="Not cut before" picture={pictures?.before} />
+            <Side label="Now" steps={area.now} empty="No operation cuts this now" picture={pictures?.after} />
           </div>
           {area.also.length > 0 && <p className="muted">Also: {area.also.join('; ')}</p>}
           <p className="muted">In Fusion: {area.names.join(', ')}</p>

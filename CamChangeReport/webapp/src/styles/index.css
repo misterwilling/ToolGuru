@@ -119,10 +119,12 @@ button.link.quiet { color: var(--muted); }
 .tag { padding: 0 6px; border: 1px solid var(--notice-border); border-radius: 4px; background: var(--notice-bg); font-size: 11px; }
 .entry { padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--surface-border); border-radius: 4px; background: var(--surface); }
 .entry-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.entry-head .marks { margin-left: auto; }
-.left-out > :not(:last-child), .entry.left-out h3 { opacity: 0.45; text-decoration: line-through; }
-.marks { display: flex; flex-wrap: wrap; gap: 2px 12px; }
-textarea { flex: 1 1 100%; min-width: 180px; font: inherit; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--field-bg); color: var(--text); resize: vertical; }
+.entry-head button { margin-left: auto; }
+.entry.left-out h3 { opacity: 0.45; text-decoration: line-through; }
+header .message { flex: 1 1 100%; margin: 0; }
+.note { margin: 5px 0; }
+.sides img { display: block; width: 100%; margin: 3px 0 5px; border: 1px solid var(--border); border-radius: 3px; background: var(--picture-bg); }
+textarea { display: block; box-sizing: border-box; width: 100%; font: inherit; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--field-bg); color: var(--text); resize: vertical; }
 .ways > div { padding: 9px 11px; margin-bottom: 8px; border: 1px solid var(--surface-border); border-radius: 4px; background: var(--surface); }
 .ways p { margin: 3px 0 0 21px; }
 .way { display: flex; align-items: center; gap: 8px; cursor: pointer; }
@@ -138,5 +140,4 @@ li { margin-bottom: 3px; }
 .step small { display: block; color: var(--muted); font-size: 11.5px; }
 .entry > p { margin: 4px 0 0; }
 .general { display: block; margin: 8px 0; }
-.general textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 3px; }
 .tag.gone { background: var(--error-bg); border-color: var(--error-border); }

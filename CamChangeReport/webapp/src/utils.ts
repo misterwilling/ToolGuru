@@ -23,6 +23,12 @@ export function stepText(step: Step): string {
   return `${step.times > 1 ? `${step.times} × ` : ''}${step.method}, ${step.tool}`
 }
 
-export function hiddenCount(notes: Record<string, Note>): number {
-  return Object.values(notes).filter((n) => n.hidden).length
+/** A mark can be left from an area that is no longer there. */
+export function hiddenCount(areas: { id: string }[], notes: Record<string, Note>): number {
+  return areas.filter((a) => notes[a.id]?.hidden).length
+}
+
+/** Fusion often names the same person for every save, which then says nothing. */
+export function saversTell(versions: Version[]): boolean {
+  return new Set(versions.map((v) => v.saved_by)).size > 1
 }
