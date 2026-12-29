@@ -9,7 +9,7 @@ from camchanges_commands.commandPalette import entry
 from camchanges_commands.commandPalette.state import State
 from camchanges_lib import pdf, store
 from camchanges_tests import fake_fusion as f
-from camchanges_tests.test_pieces import documents, make_app
+from camchanges_tests.test_pieces import AT, documents, make_app
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def test_from_opening_to_pdf(palette, monkeypatch):
     _, view = palette.click('get_state')
     assert (view['job']['name'], view['olderOpen'], len(view['versions'])) == ('Bracket', 0, 2)
 
-    answer, view = palette.click('compare', kind='time', time='2026-01-31T02:05:09', who='P')
+    answer, view = palette.click('compare', kind='time', time=AT['time'], who='P')
     assert answer['progress'] == 'Opening the older version…'
     assert (view['progress'], view['error'], view['summary']) == ('', '', ['1 operation edited'])
 
@@ -68,7 +68,7 @@ def test_from_opening_to_pdf(palette, monkeypatch):
 def test_a_refused_comparison_closes_what_it_opened_and_says_why(palette):
     palette.click('get_state')
     palette.old.products = types.SimpleNamespace(itemByProductType=lambda kind: None)
-    _, view = palette.click('compare', kind='time', time='2026-01-31T02:05:09')
+    _, view = palette.click('compare', kind='time', time=AT['time'])
     assert view['error'] == 'The older version has no Manufacturing setups.'
     assert view['progress'] == '' and view['comparison'] is None
     assert palette.old.closed_with is False

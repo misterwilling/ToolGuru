@@ -137,6 +137,10 @@ class DataFile:
         history.append(self)
 
     @property
+    def latestVersionNumber(self):
+        return self._history[-1].versionNumber
+
+    @property
     def versions(self):
         return Collection(self._history)
 
@@ -165,18 +169,15 @@ class Document:
 
 
 class Documents(Collection):
-    def __init__(self, open_, by_version, by_time=None):
+    """As seen in Fusion: the time in the context does not choose the version, but
+    without one the newest document that is already open comes back."""
+    def __init__(self, open_, by_version):
         super().__init__(open_)
         self._by_version = by_version
-        self._by_time = by_time
-        self.asked_for = ''
 
-    def open(self, data_file, visible):
+    def openUsingContext(self, data_file, context, visible):
+        if not context.timestamp:
+            return self._items[0]
         doc = self._by_version[data_file.versionNumber]
         self._items.append(doc)
         return doc
-
-    def openUsingContext(self, data_file, context, visible):
-        self.asked_for = context.timestamp
-        self._items.append(self._by_time)
-        return self._by_time

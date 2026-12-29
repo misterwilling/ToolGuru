@@ -36,6 +36,9 @@ _POST = {
     'length-offset': 'Length offset', 'comment': 'Comment',
     'break-control': 'Break control', 'manual-tool-change': 'Manual tool change',
 }
+# On these the tip diameter follows from the diameter and the corner radius, and
+# Fusion only fills it in once an operation that uses the tool is edited.
+_TIP_FOLLOWS = ('flat end mill', 'bull nose end mill', 'ball end mill')
 _SEGMENT_KEYS = ('height', 'lower-diameter', 'upper-diameter')
 
 
@@ -73,6 +76,8 @@ def _comparable(tool: dict) -> dict[str, tuple[object, str, str]]:
         out[f'post.{key}'] = (value or '', label, _plain(value))
     geometry = tool.get('geometry') or {}
     for key, value in geometry.items():
+        if key == 'tip-diameter' and tool.get('type') in _TIP_FOLLOWS:
+            continue
         name = f'geometry.{key}'
         number = _number(value)
         if key in _LENGTHS:

@@ -121,7 +121,7 @@ def make_app(old, now, documents=None, front=None):
     for doc in (old, now):
         doc.activate = lambda: None
     return types.SimpleNamespace(
-        documents=documents or f.Documents([now], {old.dataFile.versionNumber: old}, old),
+        documents=documents or f.Documents([now], {old.dataFile.versionNumber: old}),
         activeDocument=front or now,
         activeViewport=Viewport(),
         userInterface=types.SimpleNamespace(
@@ -136,7 +136,9 @@ def finish(app, source):
     return run
 
 
-AT = {'kind': 'time', 'time': '2026-01-31T02:05:09', 'who': 'Programmer'}
+# Version 2 of the samples, as History shows it: two seconds after Fusion's own time.
+SAVED = datetime.datetime.fromtimestamp(1_700_000_000 + 2 * 86400 + 2)
+AT = {'kind': 'time', 'time': SAVED.isoformat(), 'who': 'Programmer'}
 
 
 @pytest.fixture
@@ -158,9 +160,8 @@ def test_a_whole_run_at_a_time_from_history(home):
     old, now = documents()
     app = make_app(old, now)
     run = finish(app, AT)
-    assert app.documents.asked_for.endswith(':05:09.999Z')
     assert run.comparison['counts']['operationsChanged'] == 1
-    assert run.comparison['before']['saved_on'] == 'Jan 31, 2026, 2:05:09 AM'
+    assert run.comparison['before']['saved_on'] == versions.date_text(SAVED)
     assert run.comparison['before']['saved_by'] == 'Programmer'
     assert old.closed_with is False      # closed, and never saved
     assert now.closed_with is None       # the user's own document stays open
@@ -172,7 +173,6 @@ def test_a_whole_run_at_a_time_from_history(home):
 
 def test_an_older_one_the_user_opened_is_used_and_left_open(home):
     old, now = documents()
-    old.canAdvanceToLatest = True
     # They just opened the older one, so that is the one in front.
     app = make_app(old, now, f.Documents([now, old], {}), front=old)
     run = finish(app, {'kind': 'open'})
@@ -204,6 +204,24 @@ def test_fusion_handing_back_the_users_own_document_is_refused(home):
     app = make_app(old, now, Same([now], {}))
     with pytest.raises(versions.CannotCompare, match='did not open the older version'):
         Comparing(app, AT).step(app)
+    assert now.closed_with is None
+
+
+def test_a_time_between_saves_opens_the_one_before_and_says_which(home):
+    old, now = documents()
+    later = (SAVED + datetime.timedelta(hours=5)).isoformat()
+    run = finish(make_app(old, now), {**AT, 'time': later})
+    assert run.comparison['before']['saved_on'] == versions.date_text(
+        SAVED - datetime.timedelta(seconds=2))
+
+
+@pytest.mark.parametrize('days, message', [(-9, 'lists no version saved by'),
+                                           (9, 'already saved by that time')])
+def test_a_time_without_an_older_version_is_refused(home, days, message):
+    old, now = documents()
+    when = (SAVED + datetime.timedelta(days=days)).isoformat()
+    with pytest.raises(versions.CannotCompare, match=message):
+        Comparing(make_app(old, now), {**AT, 'time': when}).step(make_app(old, now))
     assert now.closed_with is None
 
 
@@ -291,3 +309,46 @@ def test_a_failed_browser_is_reported_not_raised(tmp_path):
     page = tmp_path / 'p.html'
     page.write_text('x')
     assert pdf.print_page(tmp_path / 'missing.exe', page, tmp_path / 'out.pdf') is False
+
+
+def test_a_pdf_that_edge_finishes_after_returning_counts(tmp_path, monkeypatch):
+    target = tmp_path / 'out.pdf'
+    page = tmp_path / 'page.html'
+    page.write_text('x')
+    monkeypatch.setattr(pdf.subprocess, 'run',
+                        lambda *a, **k: types.SimpleNamespace(returncode=0))
+    writes = iter([b'%PDF half', b'%PDF whole %%EOF\n'])
+    monkeypatch.setattr(pdf.time, 'sleep', lambda s: target.write_bytes(next(writes)))
+    assert pdf.print_page(tmp_path / 'edge.exe', page, target) is True
+
+
+def test_surface_speed_reads_as_a_speed():
+    setting = {'v': 60960.0, 'k': values.SURFACE_SPEED, 'e': '200 ft/min'}
+    assert values.text(setting, 'in', None) == '200 ft/min'
+    assert values.text(setting, 'mm', None) == '61 m/min'
+
+
+def test_a_height_setting_names_its_height():
+    from camchanges_lib import read_cam
+    from camchanges_lib.guarded import Reader
+    item = f.operation(1, 'A', [f.parameter('topHeight_offset', 'Offset', '1 in', 2.54, 1),
+                                f.parameter('tool_surfaceSpeed', 'Surface Speed',
+                                            '200 ft/min', 60960.0, 1)])
+    found = read_cam._settings(Reader(), item, 'adaptive', {})
+    assert found['topHeight_offset']['t'] == 'Top height: Offset'
+    assert found['tool_surfaceSpeed']['k'] == values.SURFACE_SPEED
+
+
+def test_a_tip_diameter_fusion_fills_in_later_is_no_change():
+    before, after = tool(), tool()
+    after['geometry']['tip-diameter'] = 0.5
+    assert tools.differences(before, after) == []
+    assert len(tools.differences({**before, 'type': 'chamfer mill'},
+                                 {**after, 'type': 'chamfer mill'})) == 1
+
+
+def test_copies_in_the_same_place_share_one_picture():
+    side = _side(Whole=[0, 0, 0, 10, 10, 10], One=[0, 0, 0, 1, 1, 1], Two=[0, 0, 0, 1, 1, 1])
+    entries = [{'id': 'body:One', 'title': 'One'}, {'id': 'body:Two', 'title': 'Two'}]
+    plan = views.plan(side, side, {'sections': [{'id': 'bodies', 'entries': entries}]})
+    assert [p['title'] for p in plan] == ['Whole part', 'One']

@@ -11,13 +11,17 @@ from typing import Any
 import adsk.cam
 import adsk.core
 
-from camchanges_lib import tools
+from camchanges_lib import tools, values
 from camchanges_lib.guarded import Reader, items, quiet, short_type, words
 
 # getMachiningTime needs a feed scale (%), a rapid rate (cm/s) and a tool
 # change time (s). Only distances and feed time are used, which do not depend
 # on the last two.
 _FEED_SCALE, _RAPID, _TOOL_CHANGE = 100.0, 10.0, 0.0
+# Fusion titles the settings of every height just "From" and "Offset".
+_HEIGHTS = {'clearanceHeight': 'Clearance height', 'retractHeight': 'Retract height',
+            'feedHeight': 'Feed height', 'topHeight': 'Top height',
+            'bottomHeight': 'Bottom height'}
 
 
 class NoProgram(Exception):
@@ -100,7 +104,9 @@ def _settings(reader: Reader, item: Any, strategy: str, titles: dict) -> dict[st
         name = parameter.name
         key = (strategy, name)
         if key not in titles:   # the same for every operation of a kind
-            titles[key] = reader.get('setting title', lambda: parameter.title, '') or name
+            title = reader.get('setting title', lambda: parameter.title, '') or name
+            height = _HEIGHTS.get(name.split('_')[0])
+            titles[key] = f'{height}: {title}' if height else title
         shown = bool(parameter.isVisible and parameter.isEnabled)
         entry: dict = {'t': titles[key], 's': shown}
         value = reader.get(f'value of “{titles[key]}”', lambda: parameter.value) if shown \
@@ -116,7 +122,8 @@ def _settings(reader: Reader, item: Any, strategy: str, titles: dict) -> dict[st
                         'StringParameterValue', 'ChoiceParameterValue'):
                 entry['v'] = quiet(lambda: value.value)
             if kind == 'FloatParameterValue':
-                entry['k'] = int(value.type)
+                entry['k'] = (values.SURFACE_SPEED if name == 'tool_surfaceSpeed'
+                              else int(value.type))
             if shown:
                 entry['w'] = bool(parameter.isEditable)
                 entry['d'] = entry['e'] == quiet(lambda: parameter.systemDefaultExpression)

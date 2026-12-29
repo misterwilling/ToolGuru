@@ -28,10 +28,13 @@ def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
         box = _union([bodies[key]['box'] for bodies in (old, new) if key in bodies])
         if _diagonal(box) >= _WHOLE * _diagonal(whole):
             continue
+        camera = _camera(box)
+        if any(pair['camera'] == camera for pair in pairs):
+            continue   # a copy in the same place gives the same picture
         # Shown from both versions even when the body is only in one: the
         # empty place is the point.
         pairs.append({'title': entry['title'], 'sides': ['before', 'after'],
-                      'camera': _camera(box)})
+                      'camera': camera})
         if len(pairs) > MAX_BODIES:
             break
     return pairs

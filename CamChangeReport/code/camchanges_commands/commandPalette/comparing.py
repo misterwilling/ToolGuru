@@ -99,6 +99,10 @@ class Comparing:
             return
         if kind == 'time':
             self.old = versions.open_at_time(app, self.now, self._when())
+            saved = datetime.datetime.fromtimestamp(self.old.dataFile.dateCreated)
+            # History can be a few seconds off, but anything more is another save.
+            if (self._when() - saved).total_seconds() > 60:
+                self.old_file['saved_on'] = versions.date_text(saved)
         else:
             self.old = versions.open_numbered(app, self.now, int(self.source['version']))
         self.opened_here = True

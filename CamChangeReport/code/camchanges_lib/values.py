@@ -11,6 +11,7 @@ import re
 
 # adsk.cam.FloatParameterValueTypes
 LENGTH, ANGLE, VELOCITY, RPM, TIME = 1, 2, 3, 4, 5
+SURFACE_SPEED = 100   # ours: Fusion calls it a length, but gives mm/min
 _SUFFIX = {RPM: 'rpm', TIME: 's', 6: 'kg', 7: 'W', 8: 'l/min', 9: 'cm²',
            10: 'cm³', 11: '°C'}
 _CM_PER = {'mm': 0.1, 'cm': 1.0, 'm': 100.0, 'in': 2.54, 'ft': 30.48}
@@ -75,6 +76,9 @@ def text(setting: dict, unit: str, angle: float | None, places: int | None = Non
         elif kind == VELOCITY:
             velocity_unit = unit if unit in ('in', 'mm') else 'mm'
             shown = f'{length_text(value / 10, velocity_unit, places or 2)}/min'
+        elif kind == SURFACE_SPEED:
+            shown = (f'{number_text(value / 304.8, places or 1)} ft/min' if unit in ('in', 'ft')
+                     else f'{number_text(value / 1000, places or 1)} m/min')
         elif kind == ANGLE:
             if angle is None:
                 return expression

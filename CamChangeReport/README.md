@@ -23,6 +23,8 @@ It never changes, regenerates or saves a program.
    - open it from Fusion's **History** (**More**, then **Open**) and compare with
      "The older version I have open"; or
    - type the date and time of the programmer's last save, as History shows it.
+     The last version saved by then is opened. This needs a hub that numbers its
+     versions; where it does not, use History.
 3. Press **Compare**. Add reasons, leave out what is not worth sending, and press
    **Make PDF report**.
 

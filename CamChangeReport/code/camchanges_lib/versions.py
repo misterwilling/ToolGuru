@@ -1,12 +1,12 @@
 """FUSION: find the older state of a program, open it, and read either one.
 
-Fusion's hubs now keep every save in the file's History without making it a
-numbered version, and the add-in API has no list of those saves. So the older
-state can be named in three ways:
+History shows saves by date and person. Fusion's API gives numbered versions, whose
+save times match it where a hub numbers every save. The older state can be named
+in three ways:
 
 - `open`: the user opened it from History; it is another open document of the
   same file;
-- `time`: a date and time from History, which Fusion can open the file at;
+- `time`: a date and time from History; the last version saved by then is opened;
 - `version`: a numbered version, in files that have them.
 """
 
@@ -57,6 +57,9 @@ def current_and_older(app: adsk.core.Application
 
 def is_behind(doc: adsk.core.Document) -> bool:
     """Whether Fusion knows of later changes than this document shows."""
+    file = doc.dataFile
+    if file and file.versionNumber < file.latestVersionNumber:
+        return True   # Fusion says it cannot advance an older version opened from the history
     return bool(quiet(lambda: doc.canAdvanceToLatest))
 
 
@@ -68,7 +71,8 @@ def describe(doc: adsk.core.Document) -> dict:
         'id': file.id, 'name': file.name,
         'label': 'Your version',
         'saved_by': user.displayName if user else '',
-        'saved_on': date_text(datetime.datetime.fromtimestamp(file.dateModified)),
+        # `dateModified` also moves when nobody saved anything.
+        'saved_on': date_text(datetime.datetime.fromtimestamp(file.dateCreated)),
         'unsaved': bool(doc.isModified),
     }
 
@@ -103,9 +107,22 @@ def utc_stamp(local: datetime.datetime) -> str:
 
 def open_at_time(app: adsk.core.Application, now: adsk.core.Document,
                  local: datetime.datetime) -> adsk.core.Document:
+    """Fusion opens the newest state when it is given the program's own file,
+    whatever the time says, so the version in force then is looked up first."""
+    end = local.replace(microsecond=0).timestamp() + 1
+    saved = [v.versionNumber for v in items(now.dataFile.versions) if v.dateCreated < end]
+    if not saved:
+        raise CannotCompare(f'Fusion lists no version saved by {date_text(local)}. {BY_HAND}')
+    if max(saved) >= now.dataFile.versionNumber:
+        raise CannotCompare('Your version was already saved by that time. Enter an earlier one, '
+                            f'or: {BY_HAND}')
+    return open_numbered(app, now, max(saved))
+
+
+def _context(stamp: str) -> adsk.core.FileOpenContext:
     context = adsk.core.FileOpenContext.create()
-    context.timestamp = utc_stamp(local)
-    return _open(app, lambda: app.documents.openUsingContext(now.dataFile, context, True))
+    context.timestamp = stamp
+    return context
 
 
 def open_numbered(app: adsk.core.Application, now: adsk.core.Document, number: int
@@ -113,7 +130,10 @@ def open_numbered(app: adsk.core.Application, now: adsk.core.Document, number: i
     wanted = next((v for v in items(now.dataFile.versions) if v.versionNumber == number), None)
     if wanted is None:
         raise CannotCompare(f'Version {number} is no longer in the file\'s history.')
-    doc = _open(app, lambda: app.documents.open(wanted, True))
+    # `documents.open` hands back the newest one when that is open already. With
+    # any time in the context, Fusion opens the version it is given.
+    stamp = utc_stamp(datetime.datetime.fromtimestamp(wanted.dateCreated))
+    doc = _open(app, lambda: app.documents.openUsingContext(wanted, _context(stamp), True))
     got = doc.dataFile.versionNumber if doc.dataFile else None
     if got != number:   # the wrong version would give a wrong report
         doc.close(False)

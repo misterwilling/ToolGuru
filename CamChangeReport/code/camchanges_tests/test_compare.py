@@ -231,3 +231,12 @@ def test_a_program_without_setups_is_refused_in_words():
     files = history()
     with pytest.raises(versions.CannotCompare, match='older version has no Manufacturing setups'):
         read(f.Document(files[1], []), 'older')
+
+
+def test_components_that_repeat_a_feature_name_are_no_change():
+    repeated = {'features': [f.feature('Sketch1', 'Sketch'), f.feature('Sketch1', 'Sketch')]}
+    setup = one_setup(adaptive(10, 'A'))
+    assert entries(run(setup, setup, repeated, repeated)) == []
+    one_more = {'features': repeated['features'] + [f.feature('Sketch1', 'Sketch')]}
+    [entry] = entries(run(setup, setup, repeated, one_more))
+    assert (entry['kind'], entry['title']) == ('added', 'Sketch1')

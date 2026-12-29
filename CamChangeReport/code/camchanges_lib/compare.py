@@ -430,17 +430,33 @@ def _dimension_text(p: dict) -> str:
     return p.get('text') or p['expression']
 
 
+def _counted(features: list[dict]) -> list[dict]:
+    """Components repeat names such as 'Sketch1'; those are told apart by order."""
+    seen: dict[tuple[str, str], int] = {}
+    found = []
+    for f in features:
+        key = (f['name'], f['type'])
+        seen[key] = seen.get(key, 0) + 1
+        found.append({**f, 'nth': seen[key]})
+    return found
+
+
+def _feature_id(f: dict) -> str:
+    return f['name'] if f['nth'] == 1 else f"{f['name']}#{f['nth']}"
+
+
 def _features(context: _Context) -> dict:
-    old, new = context.before['design']['features'], context.after['design']['features']
+    old = _counted(context.before['design']['features'])
+    new = _counted(context.after['design']['features'])
     pairs = matching.pair_up(old, new, [
-        lambda f: (f['name'], f['type']),
+        lambda f: (f['name'], f['type'], f['nth']),
         # Renamed: the names of its dimensions stay.
         lambda f: (f['type'], tuple(f['dimensions'])) if f['dimensions'] else None])
     moves = _moves([(i, j) for i, j, _ in pairs])
     entries = []
     for i, j, _ in pairs:
         a, b = old[i], new[j]
-        entry = _entry(f"feature:{b['type']}:{b['name']}", b['name'], 'changed', b['type'])
+        entry = _entry(f"feature:{b['type']}:{_feature_id(b)}", b['name'], 'changed', b['type'])
         if a['name'] != b['name']:
             entry['changes'].append(_line(entry['id'], 'name', 'Name', a['name'], b['name']))
         if a['suppressed'] != b['suppressed']:
@@ -453,9 +469,9 @@ def _features(context: _Context) -> dict:
         if entry['changes']:
             entries.append(entry)
     seen_old, seen_new = {i for i, _, _ in pairs}, {j for _, j, _ in pairs}
-    entries += [_entry(f"feature:added:{f['type']}:{f['name']}", f['name'], 'added', f['type'])
+    entries += [_entry(f"feature:added:{f['type']}:{_feature_id(f)}", f['name'], 'added', f['type'])
                 for j, f in enumerate(new) if j not in seen_new]
-    entries += [_entry(f"feature:removed:{f['type']}:{f['name']}", f['name'], 'removed', f['type'])
+    entries += [_entry(f"feature:removed:{f['type']}:{_feature_id(f)}", f['name'], 'removed', f['type'])
                 for i, f in enumerate(old) if i not in seen_old]
     return {'id': 'features', 'kind': 'cad', 'title': 'CAD: features',
             'entries': sorted(entries, key=lambda e: e['kind'] == 'changed')}
