@@ -1,9 +1,9 @@
 """The report as one self-contained web page, ready to be printed to PDF.
 
 Written for the programmer who gets it. Page 1 stands alone: every area in
-one table, and what to check. The cards after it show each area with the
-toolpaths and steps before and now. At most four pages; the Fusion file has
-the details.
+one table, and what to check. After it each part of the program has its own
+color, and each area shows its steps before and now as pictures in a row. At
+most six pages; the Fusion file has the details.
 """
 
 from __future__ import annotations
@@ -12,82 +12,90 @@ import base64
 from html import escape
 from pathlib import Path
 
-from camchanges_lib import views
+from camchanges_lib import drawings, views
 from camchanges_lib.summary import headlines
 
-MAX_PAGES = 4
+MAX_PAGES = 6
 GENERAL = 'general'      # the id of the note about the whole job
 # How much goes in, from the usual to the shortest: a shorter one is used when
-# the printed report has more than MAX_PAGES pages. `pictures` counts areas,
-# `size` is the width of a picture in mm.
-_LEVELS = ({'cards': 16, 'pictures': 10, 'size': 60, 'steps': 6, 'also': 4, 'names': 2, 'tools': True},
-           {'cards': 16, 'pictures': 10, 'size': 52, 'steps': 6, 'also': 3, 'names': 1, 'tools': True},
-           {'cards': 16, 'pictures': 10, 'size': 48, 'steps': 5, 'also': 2, 'names': 0, 'tools': True},
-           {'cards': 14, 'pictures': 7, 'size': 48, 'steps': 5, 'also': 2, 'names': 0, 'tools': False},
-           {'cards': 14, 'pictures': 5, 'size': 44, 'steps': 4, 'also': 1, 'names': 0, 'tools': False},
-           {'cards': 12, 'pictures': 3, 'size': 44, 'steps': 3, 'also': 1, 'names': 0, 'tools': False},
-           {'cards': 9, 'pictures': 0, 'size': 0, 'steps': 2, 'also': 1, 'names': 0, 'tools': False})
+# the printed report has more than MAX_PAGES pages. `size` is the widest a picture
+# gets in mm, `steps` how many are shown on each side, `cards` how many areas.
+_LEVELS = ({'cards': 24, 'size': 46, 'steps': 8, 'also': 4, 'names': 3},
+           {'cards': 24, 'size': 40, 'steps': 8, 'also': 3, 'names': 1},
+           {'cards': 24, 'size': 35, 'steps': 8, 'also': 2, 'names': 0},
+           {'cards': 20, 'size': 29, 'steps': 6, 'also': 2, 'names': 0},
+           {'cards': 14, 'size': 26, 'steps': 5, 'also': 1, 'names': 0},
+           {'cards': 9, 'size': 24, 'steps': 4, 'also': 1, 'names': 0})
 LEVELS = len(_LEVELS)
 _MOST_ROWS = 34          # in the table on page 1
+_ACROSS = 190.0          # mm between the margins
+_SMALLEST = 34.0         # mm, a picture that still reads; more of them take two rows
 _TAGS = {'new': 'New', 'changed': 'Edited', 'gone': 'Gone'}   # replaced is the usual
-_IN_A_ROW = {'third': 3, 'full': 1}
+_GROUPS = {'rough': 'Roughing', 'finish': 'Finishing', 'edge': 'Edges', 'hole': 'Holes'}
 
 _STYLE = """
-@page { size: letter; margin: 11mm 12mm 12mm;
+@page { size: letter; margin: 11mm 13mm 12mm;
   @bottom-left { content: "Program changes"; font: 7.5pt Arial, sans-serif; color: #555; }
   @bottom-right { content: counter(page) " / " counter(pages); font: 7.5pt Arial, sans-serif; color: #555; } }
 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+:root { --main: #1d3550; --soft: #e9eef4; --old: #8a6d3b; --old-soft: #f7f2e8; --new: #0f6b5c; --new-soft: #e6f3f0; }
+.rough { --main: #b4500f; --soft: #fbeee5; } .finish { --main: #1f5fa8; --soft: #e8f0fa; }
+.edge { --main: #74409a; --soft: #f2eaf8; } .hole { --main: #2c7540; --soft: #e8f4eb; }
 body { font: 9pt/1.3 Arial, Helvetica, sans-serif; color: #15181d; margin: 0; }
 p, h1, h2, h3, figure { margin: 0; }
 h1 { font-size: 18pt; line-height: 1.1; overflow-wrap: anywhere; }
-h2 { font-size: 11.5pt; margin: 9pt 0 4pt; break-after: avoid; }
 .quiet { color: #555c67; font-weight: normal; }
 .small { font-size: 8pt; color: #3c424c; margin-top: 3pt; overflow-wrap: anywhere; }
-.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12pt; border-bottom: 2.5pt solid #15181d; padding-bottom: 4pt; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 12pt; background: #1d3550; color: #fff; padding: 8pt 10pt; }
 .top p { font-size: 8.5pt; text-align: right; white-space: nowrap; }
-.strip { display: grid; grid-template-columns: repeat(4, 1fr); margin: 6pt 0 8pt; }
-.strip div { padding: 0 8pt; border-left: .75pt solid #aab0ba; } .strip div:first-child { padding-left: 0; border: 0; }
+.strip { display: grid; grid-template-columns: repeat(4, 1fr); background: #e9eef4; padding: 5pt 10pt; margin: 0 0 7pt; }
 .strip b { display: block; font-size: 14pt; line-height: 1.2; }
-.shop, .warn { border: 1.5pt solid #15181d; padding: 5pt 8pt; margin: 0 0 6pt; font-size: 10pt; white-space: pre-wrap; }
+.shop, .warn { border: 1.5pt solid #1d3550; padding: 5pt 8pt; margin: 0 0 6pt; font-size: 10pt; white-space: pre-wrap; }
 .warn { border-style: dashed; border-width: 1pt; font-size: 9pt; }
-.points { display: grid; grid-template-columns: max-content 1fr; gap: 3pt 10pt; border-top: .75pt solid #aab0ba; padding-top: 5pt; }
-.watch { border: 1.25pt solid #15181d; border-left-width: 7pt; padding: 5pt 9pt; margin-top: 9pt; break-inside: avoid; }
-.watch h2 { margin: 0 0 3pt; } .watch ul { margin: 0; padding-left: 11pt; } .watch li { margin-bottom: 2.5pt; }
+.points { display: grid; grid-template-columns: max-content 1fr; gap: 3pt 10pt; }
+.points b { color: #1d3550; }
+.band { display: flex; justify-content: space-between; align-items: baseline; background: var(--main); color: #fff; padding: 3pt 8pt; margin: 9pt 0 5pt; break-after: avoid; }
+.band h2 { font-size: 12pt; } .band span { font-size: 8.5pt; }
+.watch { border: 1.25pt solid #c0261c; border-left-width: 7pt; background: #fdf1f0; padding: 5pt 9pt; margin-top: 8pt; break-inside: avoid; }
+.watch h2 { font-size: 11.5pt; margin: 0 0 3pt; color: #a01d15; } .watch ul { margin: 0; padding-left: 11pt; } .watch li { margin-bottom: 2.5pt; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 thead { display: table-header-group; } tr { break-inside: avoid; }
-th { font-size: 7.5pt; text-align: left; color: #555c67; font-weight: normal; padding: 0 6pt 2pt 0; border-bottom: 1pt solid #15181d; }
-td { padding: 1.5pt 6pt 1.5pt 0; border-bottom: .5pt solid #cfd3d9; vertical-align: top; overflow-wrap: anywhere; }
-.number { display: inline-block; min-width: 13pt; height: 13pt; line-height: 13pt; border-radius: 7pt; background: #15181d; color: #fff; font-weight: bold; font-size: 8pt; text-align: center; }
+th { font-size: 7.5pt; text-align: left; color: #555c67; font-weight: normal; padding: 0 6pt 2pt 4pt; border-bottom: 1pt solid #1d3550; }
+td { padding: 1.5pt 6pt 1.5pt 4pt; border-bottom: .5pt solid #cfd3d9; vertical-align: top; overflow-wrap: anywhere; }
+.glance td:first-child { background: var(--soft); border-left: 4pt solid var(--main); }
+.number { display: inline-block; min-width: 13pt; height: 13pt; line-height: 13pt; border-radius: 7pt; background: var(--main); color: #fff; font-weight: bold; font-size: 8pt; text-align: center; }
 .times { display: flex; justify-content: space-between; font-size: 7.5pt; }
-.bar { display: block; height: 3pt; margin: .75pt 0; border: .75pt solid #15181d; min-width: 1.5pt; } .bar.now { background: #15181d; }
+.bar { display: block; height: 3pt; margin: .75pt 0; border: .75pt solid var(--main); min-width: 1.5pt; } .bar.now { background: var(--main); }
 .tag { font-size: 7pt; font-weight: bold; text-transform: uppercase; padding: .5pt 3.5pt; border: 1pt solid #15181d; white-space: nowrap; }
-.tag.new { background: #15181d; color: #fff; } .tag.gone { border-style: dashed; }
-.row { display: grid; gap: 12pt; break-inside: avoid; } .lead { break-inside: avoid; }
-.row.third { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.row.third.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.card { break-inside: avoid; border-top: 1.5pt solid #15181d; padding: 4pt 0 6pt; }
-.title { display: flex; gap: 6pt; align-items: baseline; margin-bottom: 4pt; }
-.title h3 { font-size: 11pt; } .title .sum { flex: 1; text-align: right; font-size: 8.5pt; }
-.row .title { flex-wrap: wrap; gap: 1pt 6pt; } .row .title .sum { flex: 0 0 100%; text-align: left; }
-.sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9pt; }
-.row .sides { gap: 7pt; } .row.third.n3 .sides { grid-template-columns: 1fr; gap: 3pt; }
-.drawn { display: grid; grid-template-columns: var(--size) var(--size) minmax(0, 1fr); gap: 6pt; align-items: start; }
-.drawn .side { margin-bottom: 4pt; }
-.shot, .empty { aspect-ratio: 4 / 3; border: .75pt solid #8b919b; position: relative; overflow: hidden; }
-.shot img { width: 100%; height: 100%; object-fit: cover; display: block; filter: url(#ink); }
-.now .shot { border: 1.75pt solid #15181d; }
-.label { font-size: 7pt; font-weight: bold; text-transform: uppercase; color: #555c67; } .now .label { color: #15181d; }
-.shot .label { position: absolute; left: 0; top: 0; background: #fff; padding: 1pt 3pt; border: solid #8b919b; border-width: 0 .75pt .75pt 0; }
-.now .shot .label { background: #15181d; color: #fff; }
-.empty { border-style: dashed; color: #555c67; font-size: 8pt; display: flex; align-items: center; justify-content: center; text-align: center; padding: 6pt; }
-.none { color: #555c67; font-size: 8.5pt; }
-.step { margin-bottom: 2.5pt; padding-left: 9pt; position: relative; line-height: 1.2; }
-.step b { font-weight: normal; }
-.step.added::before { position: absolute; left: 0; content: "+"; font-weight: bold; font-size: 11pt; top: -1.6pt; } .step.added b { font-weight: bold; }
-.step span { display: block; font-size: 8pt; color: #3c424c; } .step span em { font-style: normal; font-weight: bold; color: #15181d; }
-.why { border-left: 3pt solid #15181d; padding: 1pt 0 1pt 6pt; margin-top: 3pt; font-size: 9.5pt; white-space: pre-wrap; overflow-wrap: anywhere; }
-.cad { display: grid; grid-template-columns: 50mm 50mm; gap: 8pt; break-inside: avoid; margin: 6pt 0 0; }
-.tools { font-size: 8.3pt; } .tools td { padding: 2.2pt 4pt 2.2pt 0; line-height: 1.2; } .tools .gap { border: 0; }
+.tag.new { background: #0f6b5c; border-color: #0f6b5c; color: #fff; } .tag.gone { border-style: dashed; }
+.row { display: flex; gap: 8pt; align-items: stretch; break-inside: avoid; margin-bottom: 7pt; }
+.lead { break-inside: avoid; }
+.card { flex: 1 1 auto; break-inside: avoid; border: .75pt solid var(--main); border-top-width: 2.5pt; padding: 3pt 4pt 4pt; }
+.title { display: flex; gap: 2pt 6pt; align-items: baseline; flex-wrap: wrap; margin-bottom: 3pt; }
+.title h3 { font-size: 11pt; } .title .sum { margin-left: auto; font-size: 8.5pt; }
+.sides { display: flex; gap: 4pt; flex-wrap: wrap; }
+.side { background: var(--old-soft); border-top: 1.5pt solid var(--old); padding: 1.5pt 3pt 3pt; }
+.side.now { background: var(--new-soft); border-color: var(--new); }
+.label { font-size: 7.5pt; font-weight: bold; text-transform: uppercase; color: var(--old); margin-bottom: 1.5pt; } .now > .label { color: var(--new); }
+.from { background: #ffe9a8; color: #15181d; padding: 0 3pt; text-transform: none; }
+.steps { display: flex; gap: 4pt; flex-wrap: wrap; }
+.step { width: var(--size); line-height: 1.2; }
+.shot { position: relative; aspect-ratio: 4 / 3; border: .75pt solid #8b919b; background: #fff; overflow: hidden; }
+.shot img { width: 100%; height: 100%; object-fit: cover; display: block; } .shot img.path { filter: url(#ink); }
+.shot i { position: absolute; left: 0; top: 0; background: var(--old); color: #fff; font: bold 7.5pt/11pt Arial, sans-serif; min-width: 11pt; text-align: center; }
+.now .shot i { background: var(--new); }
+.empty { display: flex; align-items: center; justify-content: center; text-align: center; color: #555c67; font-size: 7.5pt; padding: 12pt 4pt 4pt; }
+.step b, .step span { display: block; } .step b { font-size: 8.3pt; margin-top: 2pt; } .step span { font-size: 7.6pt; color: #3c424c; }
+.step u { text-decoration: none; font-size: 7pt; font-weight: bold; color: var(--new); text-transform: uppercase; }
+.step em { font-style: normal; font-weight: bold; color: #15181d; background: #ffe9a8; }
+.why { border-left: 3pt solid var(--main); background: var(--soft); padding: 2pt 4pt 2pt 6pt; margin-top: 4pt; font-size: 9.5pt; white-space: pre-wrap; overflow-wrap: anywhere; }
+.maps { display: flex; gap: 8pt; align-items: center; break-inside: avoid; margin-bottom: 7pt; }
+.map { position: relative; width: 78mm; aspect-ratio: 4 / 3; border: .75pt solid #8b919b; flex: none; overflow: hidden; }
+.map img { width: 100%; height: 100%; display: block; } .map p { position: absolute; left: 0; top: 0; background: var(--main); color: #fff; font-size: 8pt; font-weight: bold; padding: 1pt 5pt; } .map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cad { display: flex; gap: 8pt; --size: 60mm; break-inside: avoid; margin: 6pt 0 0; }
+.tools td { padding: 2.5pt 6pt 2.5pt 4pt; } .tools tr:nth-child(even) td { background: #f3f6f9; }
+.tools .number { min-width: 11pt; height: 11pt; line-height: 11pt; font-size: 7pt; } .tools span.use { white-space: nowrap; margin-right: 5pt; }
+.last { break-inside: avoid; }
 .end { font-size: 7.5pt; color: #3c424c; border-top: .75pt solid #8b919b; margin-top: 8pt; padding-top: 3pt; break-inside: avoid; }
 """
 
@@ -98,20 +106,18 @@ _INK = ('<svg width="0" height="0" style="position:absolute"><filter id="ink" co
         '<feColorMatrix values="1.5 0 -.5 0 0  .5 1 -.5 0 0  .5 0 .5 0 0  0 0 0 1 0"/></filter></svg>')
 
 
-def build(comparison: dict, notes: dict[str, dict], pictures: list[dict], level: int = 0) -> str:
-    """`notes` maps an area's id, or GENERAL, to {'text', 'hidden'}. `pictures` are
-    {'id', 'before', 'after'}: an area's id or views.CAD, and for each side a path, the
-    reason there is none, or None."""
+def build(comparison: dict, notes: dict[str, dict], pictures: dict[str, dict], level: int = 0) -> str:
+    """`notes` maps an area's id, or GENERAL, to {'text', 'hidden'}. `pictures` maps the id
+    of a shot in views.plan to {'path', 'missing', 'marks'}."""
     summary, caps = comparison['summary'], _LEVELS[level]
     hidden = {id_ for id_, note in notes.items() if note.get('hidden')}
     areas = [{**a, 'number': n, 'why': _text(notes, a['id'])} for n, a in enumerate(
         (a for a in summary['areas'] if a['id'] not in hidden), 1)]
-    shots = {p['id']: p for p in pictures} if caps['pictures'] else {}
     parts = [
         _head(comparison), _strip(summary), _warnings(comparison), _shop_note(notes),
-        _points(summary, hidden), _cad_pictures(shots.get(views.CAD)), _table(areas),
-        _check(summary), _cards(areas, shots, summary, caps), _tools(summary, areas, caps),
-        _end(summary, areas, bool(shots)),
+        _points(summary, hidden), _cad_pictures(pictures), _table(areas),
+        _check(summary), _cards(areas, pictures, summary, caps), _tools(summary, areas),
+        _end(summary, areas, bool(pictures)),
     ]
     title = escape(f"Program changes: {comparison['job']}")
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{title}</title>'
@@ -122,12 +128,12 @@ def build(comparison: dict, notes: dict[str, dict], pictures: list[dict], level:
 
 def _head(comparison: dict) -> str:
     lines = []
-    for label, side in (('<span class="quiet">Before</span>', 'before'), ('<b>Now</b>', 'after')):
+    for label, side in (('Before:', 'before'), ('Now:', 'after')):
         file = comparison[side]
         text = ', '.join(p for p in (file.get('saved_by'), file.get('saved_on')) if p) or file['label']
         if file.get('unsaved'):
             text += ', plus unsaved edits'
-        lines.append(f'{label} {escape(text)}')
+        lines.append(f'{label} <b>{escape(text)}</b>')
     return (f'<div class="top"><h1>What changed: {escape(comparison["job"])}</h1>'
             f'<p>{"<br>".join(lines)}</p></div>')
 
@@ -186,6 +192,10 @@ def _points(summary: dict, hidden: set[str]) -> str:
         f'<b>{escape(lead)}</b><span>{escape(text.strip())}</span>' for lead, text in points) + '</div>' if points else ''
 
 
+def _band(title: str, more: str = '') -> str:
+    return f'<div class="band"><h2>{escape(title)}</h2><span>{escape(more)}</span></div>'
+
+
 def _tag(area: dict) -> str:
     if area['switched']:
         return f' <span class="tag gone">Switched {area["switched"]}</span>'
@@ -217,7 +227,7 @@ def _table(areas: list[dict]) -> str:
     for a in areas[:_MOST_ROWS]:
         old, new = _count(a['before']), _count(a['now'])
         rows += (
-            f'<tr><td><span class="number">{a["number"]}</span></td><td><b>{escape(a["title"])}</b>{_tag(a)}</td>'
+            f'<tr class="{a["group"]}"><td><span class="number">{a["number"]}</span></td><td><b>{escape(a["title"])}</b>{_tag(a)}</td>'
             f'<td>{escape(" + ".join(_cutters(a["before"]))) or "<span class=quiet>not cut before</span>"}</td>'
             f'<td><b>{escape(" + ".join(_cutters(a["now"]))) or "not cut now"}</b></td>'
             f'<td>{old if old == new else f"{old} → <b>{new}</b>"}</td>'
@@ -225,9 +235,9 @@ def _table(areas: list[dict]) -> str:
             f'{bar(a["timeBefore"], "before")}{bar(a["timeNow"], "now")}</td></tr>')
     rest = areas[_MOST_ROWS:]
     more = f'<p class="small">Also changed: {escape(", ".join(a["title"] for a in rest))}.</p>' if rest else ''
-    widths = ''.join(f'<col style="width:{w}%">' for w in (4, 19, 26, 29, 7, 15))
-    return (f'<h2>At a glance</h2><table><colgroup>{widths}</colgroup><thead><tr><th></th><th>Area of the part</th>'
-            '<th>Cutters before</th><th>Cutters now</th><th>Steps</th><th>Time before, now (black)</th></tr></thead>'
+    widths = ''.join(f'<col style="width:{w}%">' for w in (5, 19, 26, 28, 7, 15))
+    return (f'{_band("At a glance")}<table class="glance"><colgroup>{widths}</colgroup><thead><tr><th></th><th>Area of the part</th>'
+            '<th>Cutters before</th><th>Cutters now</th><th>Steps</th><th>Time: before, now (solid)</th></tr></thead>'
             f'<tbody>{rows}</tbody></table>{more}')
 
 
@@ -245,46 +255,70 @@ def _weight(area: dict) -> tuple:
             abs((area['timeNow'] or 0) - (area['timeBefore'] or 0)))
 
 
-def _cards(areas: list[dict], shots: dict[str, dict], summary: dict, caps: dict) -> str:
+def _cards(areas: list[dict], pictures: dict[str, dict], summary: dict, caps: dict) -> str:
     if not areas:
         return ''
     most = max(caps['cards'], sum(bool(a['why']) for a in areas))
     keep = {a['id'] for a in sorted(areas, key=_weight, reverse=True)[:most]}
-    drawn = {a['id'] for a in views.ranked(areas)[:caps['pictures']]}
-    cards = []
-    for area in areas:
-        if area['id'] in keep:
-            shot = shots.get(area['id']) if area['id'] in drawn else None
-            cards.append(('full' if shot else 'third', _card(area, shot, caps)))
-    rows = _rows(cards)
+    out = ''
+    for group, name in _GROUPS.items():
+        inside = [a for a in areas if a['group'] == group and a['id'] in keep]
+        if not inside:
+            continue
+        rows = _rows(inside, pictures, caps)
+        first = _intro(summary['unit']) if not out else ''
+        if group == 'hole':
+            rows.insert(0, _maps(inside, pictures))
+        out += (f'<section class="{group}"><div class="lead">{first}{_band(name, _group_sum(inside))}{rows[0]}</div>'
+                f'{"".join(rows[1:])}</section>')
     dropped = [f'{a["number"]} {a["title"]}' for a in areas if a['id'] not in keep]
-    rest = (f'<p class="small"><b>Only in the table on page 1:</b> {escape(", ".join(dropped))}.</p>'
-            if dropped else '')
-    unit = summary['unit']
-    intro = ('The steps under Now replace the steps under Before, unless an area is marked otherwise. '
-             '<b>+</b> is a new step or cutter; without it the step stayed, and its <b>bold figures</b> changed. '
-             f'Lengths in {"inches" if unit == "in" else "mm"}, feeds in {unit}/min. Deep: maximum stepdown. '
-             'Wide: optimal load. Stock: left on. Sides follow the axes of the model.'
-             + (' In the pictures, <b>blue</b> lines cut, green lead in and out, pink ramp down.' if drawn & shots.keys() else ''))
-    return (f'<div class="lead"><h2>Area by area</h2><p class="small" style="margin:0 0 5pt">{intro}</p>'
-            f'{rows[0]}</div>{"".join(rows[1:])}{rest}')
+    return out + (f'<p class="small"><b>Only in the table on page 1:</b> {escape(", ".join(dropped))}.</p>'
+                  if dropped else '')
 
 
-def _rows(cards: list[tuple[str, str]]) -> list[str]:
-    """Neighbours of one small size share a row. The order never changes."""
-    rows: list[str] = []
-    while cards:
-        size = cards[0][0]
-        n = 1
-        while n < min(_IN_A_ROW[size], len(cards)) and cards[n][0] == size:
-            n += 1
-        inside = ''.join(card for _, card in cards[:n])
-        rows.append(inside if n == 1 else f'<div class="row {size} n{n}">{inside}</div>')
-        cards = cards[n:]
-    return rows
+def _intro(unit: str) -> str:
+    return ('<p class="small" style="margin:8pt 0 0">Each picture is one step, numbered in the order it runs. The steps under '
+            'Now replace the ones under Before. <em style="font-style:normal;font-weight:bold;background:#ffe9a8">Marked figures</em> '
+            f'changed in a step that was kept. Lengths in {"inches" if unit == "in" else "mm"}, feeds in {unit}/min. Deep: maximum '
+            'stepdown. Wide: optimal load. Stock: left on. Sides follow the axes of the model. '
+            'In the toolpaths, blue cuts, green leads in and out, pink ramps down.</p>')
 
 
-def _card(area: dict, shot: dict | None, caps: dict) -> str:
+def _group_sum(areas: list[dict]) -> str:
+    times = [[a[k] if a[side] else 0 for a in areas] for side, k in (('before', 'timeBefore'), ('now', 'timeNow'))]
+    if any(None in found for found in times):
+        return ''
+    return f'Cutting time {minutes(sum(times[0]))} → {minutes(sum(times[1]))}'
+
+
+def _rows(areas: list[dict], pictures: dict[str, dict], caps: dict) -> list[str]:
+    """Neighbours share a row while their pictures stay big enough."""
+    rows: list[list[dict]] = []
+    for area in areas:
+        if rows and _size([*rows[-1], area], caps) >= min(_SMALLEST, caps['size']):
+            rows[-1].append(area)
+        else:
+            rows.append([area])
+    out = []
+    for row in rows:
+        size = max(_size(row, caps), min(_SMALLEST, caps['size']))
+        out.append('<div class="row">' + ''.join(_card(a, pictures, caps, size) for a in row) + '</div>')
+    return out
+
+
+def _shown(area: dict, side: str, caps: dict) -> int:
+    return min(len(area[side]), caps['steps'])
+
+
+def _size(row: list[dict], caps: dict) -> float:
+    """How wide a picture can be for all steps of these areas side by side, in mm."""
+    steps = sum(_shown(a, side, caps) or 0.6 for a in row for side in ('before', 'now'))
+    # Around a card, between its sides, and between steps.
+    used = len(row) * (3.4 + 1.5 + 4.4) + (len(row) - 1) * 2.9 + steps * 1.5
+    return min((_ACROSS - used) / steps, caps['size'])
+
+
+def _card(area: dict, pictures: dict[str, dict], caps: dict, size: float) -> str:
     names = ', '.join(f'“{n}”' for n in area['names'][:caps['names']])
     if names and len(area['names']) > caps['names']:
         names += f' and {len(area["names"]) - caps["names"]} more'
@@ -295,118 +329,173 @@ def _card(area: dict, shot: dict | None, caps: dict) -> str:
         f'<b>Also:</b> {escape("; ".join(also))}.' if also else '',
         f'<span class="quiet">In Fusion: {escape(names)}</span>' if names else '') if p)
     likely = '' if area['sure'] else '<span class="quiet">likely match</span>'
-    before, now = (_side(area, side, caps) for side in ('before', 'now'))
-    sides = f'<div class="sides">{before}{now}</div>' if not shot else (
-        f'<div class="drawn">{_picture(shot.get("before"), "Before", area)}'
-        f'<div class="now">{_picture(shot.get("after"), "Now", area)}</div><div>{before if area["before"] else ""}{now if area["now"] else ""}</div></div>')
-    return (f'<div class="card" style="--size:{caps["size"]}mm"><div class="title"><span class="number">{area["number"]}</span>'
+    draw = drawn(area)
+    sides = ''.join(_side(area, side, pictures, draw, caps) for side in ('before', 'now'))
+    return (f'<div class="card" style="--size:{size:.1f}mm"><div class="title"><span class="number">{area["number"]}</span>'
             f'<h3>{escape(area["title"])}</h3>{_tag(area)}{likely}<span class="sum">{escape(_sum(area))}</span></div>'
-            f'{sides}'
+            f'<div class="sides">{sides}</div>'
             + (f'<div class="why"><b>Why:</b> {escape(area["why"])}</div>' if area['why'] else '')
             + (f'<p class="small">{foot}</p>' if foot else '') + '</div>')
 
 
 def _sum(area: dict) -> str:
-    """'3 → 5 steps · 1 → 4 cutters · 0:25 → 6:00'"""
+    """'3 → 5 steps · 0:25 → 6:00'"""
     old, new = area['before'], area['now']
     times = area['timeBefore'], area['timeNow']
     if not old or not new:
         time = times[1] if new else times[0]
         return minutes(time) if time is not None else ''
-    found = []
-    if _count(old) != _count(new):
-        found.append(f'{_count(old)} → {_count(new)} steps')
-    a, b = _cutters(old), _cutters(new)
-    if len(a) != len(b):
-        found.append(f'{len(a)} → {len(b)} cutters')
-    elif a != b and len(a) == 1:
-        found.append(f'{a[0]} → {b[0]}')
+    found = [f'{_count(old)} → {_count(new)} steps'] if _count(old) != _count(new) else []
     if None not in times and minutes(times[0]) != minutes(times[1]):
         found.append(f'{minutes(times[0])} → {minutes(times[1])}')
     return ' · '.join(found)
 
 
-def _side(area: dict, side: str, caps: dict) -> str:
+def drawn(area: dict) -> dict[str, str]:
+    """The drawings of a hole's steps by the id a picture of the step would have."""
+    if area['group'] != 'hole':
+        return {}
+    widest = drawings.widest([s['hole'] for side in ('before', 'now') for s in area[side] if s.get('hole')])
+    return {views.shot_id(area['id'], side, n): svg for side in ('before', 'now')
+            if all(s.get('hole') for s in area[side])
+            for n, svg in enumerate(drawings.steps([s['hole'] for s in area[side]], widest))}
+
+
+def _side(area: dict, side: str, pictures: dict[str, dict], draw: dict[str, str], caps: dict) -> str:
     now, steps = side == 'now', area[side]
     label = 'Now' if now else 'Before'
     if not steps:
-        return f'<div class="none">{_nothing(area, label)}</div>'
-    lines = _steps(steps, area['before'] if now else None, caps['steps'])
-    return f'<div class="side{" now" if now else ""}"><div class="label">{label}</div>{lines}</div>'
-
-
-def _nothing(area: dict, label: str) -> str:
-    if area['switched']:
-        return f'{label}: suppressed'
-    return 'Now: no operation cuts this' if label == 'Now' else 'Before: not cut'
-
-
-def _steps(steps: list[dict], before: list[dict] | None, most: int) -> str:
-    """`before` is given for the steps now, to mark what is new in them."""
+        return (f'<div class="side{" now" if now else ""}"><div class="label">{label}</div>'
+                f'<div class="step empty" style="width:calc(var(--size) * .6)">{_nothing(area, now)}</div></div>')
+    kept = [_same(step, area['before']) for step in steps] if now else []
+    axes = list(dict.fromkeys(axis for s in steps for axis in s['sides']))
+    if len(axes) == 1 and len({axis for s in area['before'] + area['now'] for axis in s['sides']}) > 1:
+        label += f' <span class="from">from the {escape(axes[0])} side</span>'
     out = ''
-    for step in steps[:most]:
-        same = [s for s in before or [] if (s['method'].split(',')[0], s['tool'])
-                == (step['method'].split(',')[0], step['tool'])]
-        known = {part for s in same for part in s['figures'].split(' · ')}
-        figures = ' · '.join(f'<em>{escape(p)}</em>' if same and p not in known else escape(p)
-                             for p in step['figures'].split(' · '))
-        added = before is not None and not same
+    for n, step in enumerate(steps[:caps['steps']]):
+        id_ = views.shot_id(area['id'], side, n)
+        picture = _image(draw[id_], n + 1) if id_ in draw else _picture(pictures.get(id_), n + 1)
+        # Said only where it tells steps apart.
+        mark = '<u>kept</u> ' if now and kept[n] and not all(kept) else ''
         times = f'{step["times"]} × ' if step['times'] > 1 else ''
-        out += (f'<div class="step{" added" if added else ""}"><b>{times}{escape(step["method"])}, '
-                f'{escape(step["tool"])}</b><span>{figures}</span></div>')
-    left = len(steps) - most
-    return out + (f'<div class="step"><span>and {left} more step{"" if left == 1 else "s"}</span></div>' if left > 0 else '')
+        where = f'<span>from {escape(" and ".join(step["sides"]))}</span>' if len(axes) > 1 and step['sides'] else ''
+        out += (f'<div class="step">{picture}<b>{mark}{times}{escape(step["method"])}, {escape(step["tool"])}</b>'
+                f'<span>{_figures(step, kept[n] if now else [])}</span>{where}</div>')
+    left = len(steps) - caps['steps']
+    more = f'<span class="small">and {left} more step{"" if left == 1 else "s"}</span>' if left > 0 else ''
+    return (f'<div class="side{" now" if now else ""}"><div class="label">{label}{more}</div>'
+            f'<div class="steps">{out}</div></div>')
 
 
-def _picture(shot: str | None, label: str, area: dict | None = None) -> str:
-    path = Path(shot) if shot else None
-    if path and path.suffix == '.png' and path.exists():
-        data = base64.b64encode(path.read_bytes()).decode('ascii')
-        return (f'<figure class="shot"><img alt="{label}" src="data:image/png;base64,{data}">'
-                f'<figcaption class="label">{label}</figcaption></figure>')
-    if area and not area['now' if label == 'Now' else 'before']:
-        return f'<div class="empty">{_nothing(area, label)}</div>'
-    return f'<div class="empty">{label}: no picture{f", {escape(shot)}" if shot and path.suffix != ".png" else ""}</div>'
+def _nothing(area: dict, now: bool) -> str:
+    if area['switched']:
+        return 'suppressed'
+    return 'no operation cuts this' if now else 'not cut'
 
 
-def _cad_pictures(shot: dict | None) -> str:
-    if not shot:
-        return ''
-    return (f'<div class="cad"><div>{_picture(shot.get("before"), "Before")}</div>'
-            f'<div class="now">{_picture(shot.get("after"), "Now")}</div></div>')
+def _same(step: dict, before: list[dict]) -> list[dict]:
+    return [s for s in before if (s['method'].split(',')[0], s['tool'])
+            == (step['method'].split(',')[0], step['tool'])]
+
+
+def _figures(step: dict, same: list[dict]) -> str:
+    """What is different in a step that was kept is marked."""
+    known = {part for s in same for part in s['figures'].split(' · ')}
+    return ' · '.join(f'<em>{escape(p)}</em>' if same and p not in known else escape(p)
+                      for p in step['figures'].split(' · '))
+
+
+def _data(path: str) -> str:
+    file = Path(path) if path else None
+    return base64.b64encode(file.read_bytes()).decode('ascii') if file and file.exists() else ''
+
+
+def _picture(shot: dict | None, number: int) -> str:
+    data = _data(shot['path']) if shot else ''
+    if not data:
+        return (f'<div class="shot empty"><i>{number}</i>'
+                f'{escape(shot["missing"] if shot and shot["missing"] else "no picture")}</div>')
+    return f'<div class="shot"><i>{number}</i><img class="path" alt="" src="data:image/png;base64,{data}"></div>'
+
+
+def _image(svg: str, number: int) -> str:
+    data = base64.b64encode(svg.encode('utf-8')).decode('ascii')
+    return f'<div class="shot"><i>{number}</i><img alt="" src="data:image/svg+xml;base64,{data}"></div>'
+
+
+def _maps(areas: list[dict], pictures: dict[str, dict]) -> str:
+    """Where the holes are, with the numbers of their areas."""
+    numbers, out = {a['id']: a['number'] for a in areas}, ''
+    for id_, shot in pictures.items():
+        marks = [m for m in shot['marks'] if m['area'] in numbers]
+        data = _data(shot['path']) if id_.startswith(f'{views.MAP}|') and marks else ''
+        if data:
+            out += (f'<div class="map"><img alt="" src="data:image/png;base64,{data}">'
+                    f'<p>Seen from the {escape(shot["seen"])} side</p><svg viewBox="0 0 400 300">{_marks(marks, numbers)}</svg></div>')
+    text = ('In the drawings, <b style="color:#c06a00">orange</b> is what the step removes and the ring is a cutter that goes '
+            'round. Widths are to scale within one area, depths are not.')
+    return (f'<div class="maps">{out}<p class="small">{"<b>Where the holes are</b>, by the numbers of the areas below.<br>" if out else ""}'
+            f'{text}</p></div>')
+
+
+def _marks(marks: list[dict], numbers: dict[str, int]) -> str:
+    """A ring on each hole, and its number beside it where no other number is."""
+    out, taken = '', []
+    for mark in marks:
+        x, y = mark['x'] * 400, mark['y'] * 300
+        for dx, dy in ((26, -20), (-26, -20), (26, 20), (-26, 20), (0, -34), (0, 34), (44, 0), (-44, 0)):
+            at = min(max(x + dx, 12), 388), min(max(y + dy, 12), 288)
+            if all(abs(at[0] - a) > 24 or abs(at[1] - b) > 22 for a, b in taken):
+                break
+        taken += [at, (x, y)]
+        out += (f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="none" stroke="#c0261c" stroke-width="2.5"/>'
+                f'<path d="M{x:.1f} {y:.1f}L{at[0]:.1f} {at[1]:.1f}" stroke="#c0261c" stroke-width="1.5"/>'
+                f'<circle cx="{at[0]:.1f}" cy="{at[1]:.1f}" r="11" fill="#2c7540" stroke="#fff" stroke-width="1.5"/>'
+                f'<text x="{at[0]:.1f}" y="{at[1] + 4.5:.1f}" font-family="Arial" font-size="13" font-weight="bold" '
+                f'text-anchor="middle" fill="#fff">{numbers[mark["area"]]}</text>')
+    return out
+
+
+def _cad_pictures(pictures: dict[str, dict]) -> str:
+    out = ''
+    for side, label in (('before', 'Before'), ('now', 'Now')):
+        shot = pictures.get(f'{views.CAD}|{side}')
+        data = _data(shot['path']) if shot else ''
+        if data:
+            out += (f'<div class="step{" now" if side == "now" else ""}"><div class="label">Part, {label.lower()}</div>'
+                    f'<div class="shot"><img alt="" src="data:image/png;base64,{data}"></div></div>')
+    return f'<div class="cad">{out}</div>' if out else ''
 
 
 # --- Tools and the small print ------------------------------------------------------
 
-def _tools(summary: dict, areas: list[dict], caps: dict) -> str:
-    found, numbers = summary['tools'], {a['title']: a['number'] for a in areas}
-    rows = [r for r in found['now'] if (r['status'] != 'kept' or r['note'])
-            and (not r['used'] or numbers.keys() & set(r['used']))]
-    if not rows and not found['gone']:
-        return ''
+def _tools(summary: dict, areas: list[dict]) -> str:
+    """One line for each tool, first the ones to add, then the ones to drop."""
+    found, by_title = summary['tools'], {a['title']: a for a in areas}
 
-    def cells(row: dict) -> str:
-        used = ', '.join(str(numbers[t]) for t in row['used'] if t in numbers)
-        note = f'<br><span class="quiet">{escape(row["note"])}</span>' if row['note'] else ''
-        return (f'<td><b>{escape(row["number"])}</b> {escape(row["cutter"])}{note}</td>'
-                f'<td>{escape(row["holder"])}</td><td>{used}</td>')
-    text = ''
-    if rows and caps['tools']:
-        half = (len(rows) + 1) // 2
-        head, widths = '<th>Tool</th><th>Holder, stickout</th><th>Areas</th>', (
-            '<col style="width:19%"><col style="width:20%"><col style="width:9.5%">')
+    def used(row: dict) -> str:
+        return ''.join(f'<span class="use {a["group"]}"><span class="number">{a["number"]}</span> {escape(a["title"])}</span> '
+                       for t in row['used'] if (a := by_title.get(t)))
+    rows = [r for r in found['now'] if (r['status'] != 'kept' or r['note'])
+            and (not r['used'] or by_title.keys() & set(r['used']))]
+    out = ''
+    if rows:
         body = ''.join(
-            f'<tr>{cells(rows[n])}<td class="gap"></td>'
-            f'{cells(rows[n + half]) if n + half < len(rows) else "<td class=gap></td>" * 3}</tr>'
-            for n in range(half))
-        text = (f'<table class="tools"><colgroup>{widths}<col style="width:3%">{widths}</colgroup><thead><tr>{head}'
-                f'<th class="gap"></th>{head}</tr></thead><tbody>{body}</tbody></table>')
-    elif rows:
-        listed = (f'{r["number"]} {r["cutter"]}{f" ({r["note"]})" if r["note"] else ""}' for r in rows)
-        text = f'<p class="small">{escape(", ".join(listed))}.</p>'
-    if found['gone']:
-        text += f'<p class="small"><b>No longer used:</b> {escape(", ".join(found["gone"]))}.</p>'
-    return f'<h2>New and changed tools</h2>{text}'
+            f'<tr><td><b>{escape(r["number"])}</b></td><td><b>{escape(r["cutter"])}</b></td><td>{escape(r["holder"])}</td>'
+            f'<td style="white-space:nowrap">{escape(r["reach"])}</td><td>{used(r)}</td>'
+            f'<td>{escape(r["note"][:1].upper() + r["note"][1:]) if r["note"] else "<b>New</b>"}</td></tr>' for r in rows)
+        widths = ''.join(f'<col style="width:{w}%">' for w in (7, 17, 14, 10, 37, 15))
+        out += (f'{_band("Tools that are new or changed", f"{len(rows)} tools")}<table class="tools"><colgroup>{widths}</colgroup>'
+                '<thead><tr><th>Number</th><th>Cutter</th><th>Holder</th><th>Stickout</th><th>Used for</th><th>Compared with before</th>'
+                f'</tr></thead><tbody>{body}</tbody></table>')
+    gone = [r for r in found['gone'] if not r['used'] or by_title.keys() & set(r['used'])]
+    if gone:
+        body = ''.join(f'<tr><td><b>{escape(r["number"])}</b></td><td>{escape(r["cutter"])}</td><td>{used(r)}</td></tr>'
+                       for r in gone)
+        widths = ''.join(f'<col style="width:{w}%">' for w in (8, 24, 68))
+        out += (f'{_band("Tools no longer used", f"{len(gone)} tools")}<table class="tools"><colgroup>{widths}</colgroup>'
+                f'<thead><tr><th>Number</th><th>Cutter</th><th>Was used for</th></tr></thead><tbody>{body}</tbody></table>')
+    return f'<section class="last">{out}</section>' if out else ''
 
 
 def _end(summary: dict, areas: list[dict], pictures: bool) -> str:
@@ -419,8 +508,8 @@ def _end(summary: dict, areas: list[dict], pictures: bool) -> str:
         text += ('What replaced what was worked out from where the operations cut, as Fusion does not record it; '
                  '“likely match” is less certain. ')
     if pictures:
-        text += ('Pictures are Fusion’s own toolpaths, from the same view before and now and without rapids; '
-                 'they do not show depth or stock. ')
+        text += ('Toolpath pictures are Fusion’s own, without rapids, seen from the side of the tool. Drawings of '
+                 'holes are made from the tool and hole sizes. ')
     text += ('Reasons appear only where somebody typed one. * Time at feed, without rapids and tool changes.')
     return f'<p class="end">{escape(text)}</p>'
 

@@ -16,7 +16,7 @@ from collections import Counter
 from collections.abc import Callable
 from fractions import Fraction
 
-from camchanges_lib import areas, tools, values, views
+from camchanges_lib import areas, tools, values
 
 _METHODS = {
     'adaptive': 'Rough', 'adaptive2d': 'Rough', 'contour2d': 'Contour', 'flat': 'Flat',
@@ -37,6 +37,11 @@ _ALSO = ('bottomHeight', 'topHeight', 'direction', 'compensationType', 'contours
 # Shown by the steps, except when the steps read the same before and now.
 _WHEN_ALIKE = ('tool', 'tool_spindleSpeed', 'tool_surfaceSpeed', 'tool_feedCutting',
                'tool_feedPlunge', 'stockToLeave', 'verticalStockToLeave', 'useStockToLeave')
+
+
+# The parts of the report, in the order of a program. Everything else is finishing.
+_GROUPS = {'rough': 'rough', 'edge': 'edge', 'hole': 'hole', 'point': 'hole'}
+_ORDER = ('rough', 'finish', 'edge', 'hole')
 
 
 class _Side:
@@ -188,38 +193,78 @@ def _span(numbers: list[float], text: Callable[[float], str]) -> str:
     return ' to '.join(ends)
 
 
+def _path(record: dict) -> dict:
+    """What a picture of the operation needs."""
+    op = record['op']
+    return {'id': op['id'], 'axis': op.get('axis'), 'boxes': record['place'],
+            'state': (op.get('toolpath') or {}).get('state', 'none')}
+
+
+def _hole(record: dict) -> dict:
+    """What a drawing of the hole after this step needs, in mm. `hole` is None for a spot,
+    and where the picked geometry does not tell the size."""
+    tool, axis = record['tool'], record['axis']
+    geometry = tool.get('geometry') or {}
+    factor = 25.4 if tool.get('unit') == 'inches' else 1
+    size = diameter(tool)
+    if record['op']['strategy'] == 'drill':
+        made = None if areas.pointed(tool) else size
+    else:
+        box = record['place'][0] if record['place'] else None
+        along = 'XYZ'.find(axis[1:]) if len(axis) == 2 else -1
+        wide = sorted(box[k + 3] - box[k] for k in range(3) if k != along) if box else []
+        stock = ((record['op']['settings'].get('stockToLeave') or {}).get('v') or 0
+                 ) if (record['op']['settings'].get('useStockToLeave') or {}).get('v') is True else 0
+        made = (wide[-1] - 2 * stock) * 10 if wide else None
+    return {'method': _method(record).split(',')[0], 'tool': size, 'hole': made,
+            'radius': (geometry.get('RE') or 0) * factor, 'tip': geometry.get('SIG')}
+
+
 def _edge_steps(records: list[dict], side: _Side) -> list[dict]:
-    """Edge breaks are many and alike: one line per method and cutter."""
-    groups: dict[tuple[str, str], list[dict]] = {}
+    """Edge breaks are many and alike: one line per method, cutter and side."""
+    groups: dict[tuple[str, str, str], list[dict]] = {}
     for record in records:
-        groups.setdefault((_method(record), cutter(record['tool'])), []).append(record)
+        groups.setdefault((_method(record), cutter(record['tool']), record['axis']), []).append(record)
     found = []
-    for (method, tool), members in groups.items():
+    for (method, tool, axis), members in groups.items():
         speeds = [v for r in members if (v := side.number(r['op'], 'tool_spindleSpeed'))]
         feeds = [v for r in members if (v := side.number(
             r['op'], 'tool_feedPlunge' if r['op']['strategy'] == 'drill' else 'tool_feedCutting'))]
         figures = [f'S{_span(speeds, lambda v: f"{v:.0f}")}' if speeds else '',
                    f'F{_span(feeds, side.per_minute)}' if feeds else '']
         found.append({'method': method, 'tool': tool, 'times': len(members),
-                      'figures': ' · '.join(p for p in figures if p)})
+                      'figures': ' · '.join(p for p in figures if p), 'sides': [axis] if axis else [],
+                      'paths': [_path(r) for r in members]})
     return found
 
 
-def _steps(records: list[dict], side: _Side) -> list[dict]:
+def _steps(records: list[dict], side: _Side, hole: bool) -> list[dict]:
     """What cuts the area, in order. The same step done again is counted."""
     if records and records[0]['role'] == 'edge':
         return _edge_steps(records, side)
     found: list[dict] = []
     for record in records:
         step = {'method': _method(record), 'tool': cutter(record['tool']),
-                'figures': ' · '.join(_figures(record, side)), 'times': 1}
+                'figures': ' · '.join(_figures(record, side)), 'times': 1,
+                'sides': [record['axis']] if record['axis'] else [], 'paths': [_path(record)]}
+        if hole:
+            step['hole'] = _hole(record)
         for other in found:
-            if all(other[k] == step[k] for k in ('method', 'tool', 'figures')):
+            if (all(other[k] == step[k] for k in ('method', 'tool', 'figures'))
+                    and (hole or other['sides'] == step['sides'])):
                 other['times'] += 1
+                other['paths'] += step['paths']
+                other['sides'] = list(dict.fromkeys(other['sides'] + step['sides']))
                 break
         else:
             found.append(step)
     return found
+
+
+def _alike(before: list[dict], now: list[dict]) -> bool:
+    def told(steps: list[dict]) -> list[tuple]:
+        return [(s['method'], s['tool'], s['figures'], s['times']) for s in steps]
+    return told(before) == told(now)
 
 
 def _recipe(records: list[dict]) -> Counter:
@@ -276,34 +321,25 @@ def _area(group: dict, side: _Side, edits: dict[str, dict]) -> dict | None:
         status = 'changed'
     else:
         status = 'new' if not before else 'gone' if not after else 'replaced'
-    steps = _steps(before, side), _steps(after, side)
+    steps = tuple(_steps(records, side, group['kind'] == 'hole') for records in (before, after))
     first = min((r['op']['id'] for r in before or after), key=lambda id_: (len(id_), id_))
-    also = _also(lines, before, after, side, status, steps[0] == steps[1])
+    also = _also(lines, before, after, side, status, _alike(*steps))
     if group.get('moved'):
         also.insert(0, 'Moved from setup “{}” to “{}”'.format(*group['moved']))
     for records, when in ((before, 'before'), (after, 'now')):
         if records and _time(records) is None:
             also.append(f'time {when} not known, because a toolpath is out of date or missing')
-    if status == 'changed' and steps[0] == steps[1] and not also:
+    if status == 'changed' and _alike(*steps) and not also:
         return None   # only details that do not change how it cuts
     return {
         'id': f"area:{group['kind']}:{'' if before else 'new:'}{first}",
-        'title': _title(group), 'kind': group['kind'], 'status': status,
+        'title': _title(group), 'kind': group['kind'], 'group': _GROUPS.get(group['kind'], 'finish'), 'status': status,
         'sure': group['sure'], 'before': steps[0], 'now': steps[1],
         'also': also, 'edits': len(lines),
         'names': _names(after) or _names(before),
         'timeBefore': _time(before), 'timeNow': _time(after), 'switched': _switched(group),
-        'paths': {'before': _paths(before), 'after': _paths(after)},
         'facts': _facts(before, after, side),
     }
-
-
-def _paths(records: list[dict]) -> list[dict]:
-    """What a picture of the area shows. The spot of a hole hides the drilling."""
-    cutting = [r for r in records if not r.get('spot')] or records
-    return [{'id': r['op']['id'], 'axis': r['op'].get('axis'),
-             'state': (r['op'].get('toolpath') or {}).get('state', 'none'),
-             'boxes': r['place']} for r in cutting]
 
 
 def _switched(group: dict) -> str:
@@ -318,9 +354,6 @@ def _also(lines: list[dict], before: list[dict], after: list[dict], side: _Side,
           status: str, alike: bool) -> list[str]:
     """Edits the steps do not show, each told once however many operations have it."""
     found: list[str] = []
-    sides = [list(dict.fromkeys(r['axis'] for r in records if r['axis'])) for records in (before, after)]
-    if before and after and set(sides[0]) != set(sides[1]) and all(sides):
-        found.append(f'Cut from the {" and ".join(sides[1])} side (was {" and ".join(sides[0])})')
     # In a replaced area an operation that now does another job was given other
     # settings for that, so only the ones that still do the same are told of.
     was = {r['op']['id']: r for r in before}
@@ -391,7 +424,9 @@ def build(before: dict, after: dict, comparison: dict, unit: str, angle: float |
     groups = _moved_between_setups(areas.sort(records))
     found = [area for area in (_area(g, side, edits) for g in groups) if area]
     _tell_apart(found)
-    found.sort(key=lambda a: not views.tells(a))   # those without a picture together, at the end
+    # Small areas first, so that they share a row.
+    found.sort(key=lambda a: (_ORDER.index(a['group']),
+                              a['group'] == 'finish' and len(a['before']) + len(a['now']) > 3))
     old, new = ([r for r in records if r['side'] == s] for s in ('before', 'after'))
     return {
         'unit': side.unit,
@@ -578,14 +613,16 @@ def _tools(old: list[dict], new: list[dict], found: list[dict]) -> dict:
         rows.append({
             'number': key[0], 'cutter': key[1], 'status': status, 'note': note,
             'name': tool.get('description') or '',
-            'holder': ', '.join(p for p in (
-                holder, f'{values.number_text(reach, 3)} {unit} out'
-                if isinstance(reach, (int, float)) else '') if p),
+            'holder': holder,
+            'reach': f'{values.number_text(reach, 3)} {unit}' if isinstance(reach, (int, float)) else '',
             'used': [a['title'] for a in found if a['status'] != 'gone' and users & set(a['names'])],
         })
     rows.sort(key=lambda r: (r['status'] == 'kept' and not r['note'], int(r['number'][1:] or 0)
                              if r['number'][1:].isdigit() else 0))
-    return {'now': rows, 'gone': [f'{n} {c}'.strip() for n, c in was if (n, c) not in now]}
+    return {'now': rows, 'gone': [
+        {'number': n, 'cutter': c, 'used': [a['title'] for a in found
+                                            if f'{n} {c}'.strip() in a['facts']['before']['numbered']]}
+        for n, c in was if (n, c) not in now]}
 
 
 def _cad(before: dict, after: dict, comparison: dict) -> dict:

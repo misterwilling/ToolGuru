@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProgramFile, Version } from './types'
-import { firstChoice, hiddenCount, isAppState, fileLabel, saversTell, stepText } from './utils'
+import { firstChoice, hiddenCount, isAppState, fileLabel, saversTell, sidesText, stepText } from './utils'
 
 const version = (n: number, extra: Partial<Version> = {}): Version => ({
   version: n, saved_by: 'A', saved_on: '', comment: '', suggested: false, ...extra,
@@ -33,7 +33,7 @@ describe('fileLabel', () => {
 
 describe('stepText', () => {
   it('counts a step only when it is done more than once', () => {
-    const step = { method: 'Contour', tool: '3/16 in bull', figures: '', times: 1 }
+    const step = { method: 'Contour', tool: '3/16 in bull', figures: '', times: 1, sides: ['+Y'] }
     expect(stepText(step)).toBe('Contour, 3/16 in bull')
     expect(stepText({ ...step, times: 2 })).toBe('2 × Contour, 3/16 in bull')
   })
@@ -42,6 +42,14 @@ describe('stepText', () => {
 describe('hiddenCount', () => {
   it('does not count changes that only have a note', () => {
     expect(hiddenCount([{ id: 'a' }, { id: 'b' }], { a: { hidden: true }, b: { text: 'why' }, gone: { hidden: true } })).toBe(1)
+  })
+})
+
+describe('sidesText', () => {
+  it('names each side once', () => {
+    const step = (...sides: string[]) => ({ method: 'Contour', tool: '', figures: '', times: 1, sides })
+    expect(sidesText([step('+Y'), step('+Y', '−Y')])).toBe('from +Y and −Y')
+    expect(sidesText([step()])).toBe('')
   })
 })
 

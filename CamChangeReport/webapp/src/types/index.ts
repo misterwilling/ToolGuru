@@ -24,6 +24,7 @@ export interface Step {
   tool: string
   figures: string
   times: number
+  sides: string[]
 }
 
 /** One area of the part, with what cut it before and what cuts it now. */
@@ -36,6 +37,7 @@ export interface Area {
   now: Step[]
   also: string[]
   names: string[]
+  group: 'rough' | 'finish' | 'edge' | 'hole'
   switched: '' | 'on' | 'off'
 }
 
@@ -63,8 +65,8 @@ export interface AppState {
   comparison: Comparison | null
   summary: string[]
   headlines: [string, string][]
-  /** Addresses by area id; '' where there is no picture. */
-  pictures: Record<string, { before: string; after: string }>
+  /** Addresses by `shotId`, only of the steps that have a picture. */
+  pictures: Record<string, string>
   notes: Record<string, Note>
   theme: 'light' | 'dark'
 }

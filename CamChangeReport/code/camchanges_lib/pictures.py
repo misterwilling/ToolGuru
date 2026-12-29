@@ -27,9 +27,9 @@ _RAPIDS = ('IronShowHideToolpathMovesLinks', 'IronShowHideToolpathMovesConnectio
 _LEADS = 'IronShowHideToolpathMovesLeads'   # also the ramps into the material
 
 
-def take(app: adsk.core.Application, copy: adsk.core.Document, side: str,
-         plan: list[dict], folder: Path) -> dict[int, str]:
-    """Pictures by their place in the plan. One that Fusion did not draw is left out."""
+def take(app: adsk.core.Application, copy: adsk.core.Document, shots: list[dict],
+         folder: Path) -> dict[str, str]:
+    """Files by the id of the shot. One that Fusion did not draw is left out."""
     ui = app.userInterface
     copy.activate()
     came_from = ui.activeWorkspace.id
@@ -44,17 +44,17 @@ def take(app: adsk.core.Application, copy: adsk.core.Document, side: str,
         cam = read_cam.cam_product(copy)
         _show_only_the_part(app, copy, cam)
         operations = {str(o.operationId): o for o in items(cam.allOperations)}
-        for number, pair in enumerate(plan):
-            wanted = pair['operations'][side]
-            if any(id_ not in operations for id_ in wanted) or not wanted and pair['toolpaths']:
+        for number, shot in enumerate(shots):
+            wanted = shot['operations']
+            if any(id_ not in operations for id_ in wanted):
                 continue
             for k, box in boxes.items():
-                box.isChecked = k == _LEADS and pair['leads']
-            path = folder / f'{side}-{number}.png'
+                box.isChecked = k == _LEADS and shot['leads']
+            path = folder / f'{shot["side"]}-{number}.png'
             path.unlink(missing_ok=True)
-            _aim(app.activeViewport, pair['camera'])
+            _aim(app.activeViewport, shot['camera'])
             if _draw(app.activeViewport, operations, wanted, path):
-                taken[number] = str(path)
+                taken[shot['id']] = str(path)
     finally:
         for k, box in boxes.items():
             box.isChecked = was[k]

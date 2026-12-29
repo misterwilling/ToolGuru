@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Area, Note, Step } from '../types'
-import { stepText } from '../utils'
+import { shotId, sidesText, stepText } from '../utils'
 
 export interface Marks {
   notes: Record<string, Note>
@@ -42,24 +42,34 @@ export function GeneralNote({ marks }: { marks: Marks }) {
 
 const TAGS = { new: 'New', replaced: '', changed: 'Edited', gone: 'Gone' }
 
-function Side({ label, steps, empty, picture }: { label: string; steps: Step[]; empty: string; picture?: string }) {
+function Side({ area, side, pictures }: { area: Area; side: 'before' | 'now'; pictures: Record<string, string> }) {
+  const steps: Step[] = area[side]
   return (
-    <div>
-      <small className="muted">{label}</small>
-      {picture && <img src={picture} alt={`Toolpaths ${label.toLowerCase()}`} />}
-      {steps.length === 0 && <div className="muted">{empty}</div>}
-      {steps.map((step, i) => <div key={i} className="step">{stepText(step)}<small>{step.figures}</small></div>)}
+    <div className={side}>
+      <small className="side-label"><b>{side === 'now' ? 'Now' : 'Before'}</b> {sidesText(steps)}</small>
+      {steps.length === 0 && <div className="muted">{side === 'now' ? 'No operation cuts this now' : 'Not cut before'}</div>}
+      <div className="steps">
+        {steps.map((step, i) => {
+          const picture = pictures[shotId(area.id, side, i)]
+          return (
+            <div key={i} className="step">
+              {picture && <img src={picture} alt="" />}
+              {i + 1}. {stepText(step)}<small>{step.figures}</small>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
 
 export function AreaBlock({ area, marks, pictures }: {
-  area: Area; marks: Marks; pictures?: { before: string; after: string }
+  area: Area; marks: Marks; pictures: Record<string, string>
 }) {
   const hidden = marks.notes[area.id]?.hidden === true
   const tag = area.switched ? `Switched ${area.switched}` : TAGS[area.status]
   return (
-    <div className={hidden ? 'entry left-out' : 'entry'}>
+    <div className={hidden ? `entry ${area.group} left-out` : `entry ${area.group}`}>
       <div className="entry-head">
         <h3>{area.title}</h3>
         {tag && <span className={`tag ${area.status}`}>{tag}</span>}
@@ -73,8 +83,8 @@ export function AreaBlock({ area, marks, pictures }: {
           <NoteBox id={area.id} marks={marks} max={200} label={`Reason for ${area.title}`}
             placeholder="Why did you change this? (optional)" />
           <div className="sides">
-            <Side label="Before" steps={area.before} empty="Not cut before" picture={pictures?.before} />
-            <Side label="Now" steps={area.now} empty="No operation cuts this now" picture={pictures?.after} />
+            <Side area={area} side="before" pictures={pictures} />
+            <Side area={area} side="now" pictures={pictures} />
           </div>
           {area.also.length > 0 && <p className="muted">Also: {area.also.join('; ')}</p>}
           <p className="muted">In Fusion: {area.names.join(', ')}</p>

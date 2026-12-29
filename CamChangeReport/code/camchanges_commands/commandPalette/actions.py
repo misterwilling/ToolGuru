@@ -5,9 +5,10 @@ from __future__ import annotations
 import datetime
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from camchanges_lib import store
-from camchanges_lib.report import summary_lines
+from camchanges_lib.report import drawn, summary_lines
 from camchanges_lib.summary import headlines
 
 from .state import State
@@ -26,16 +27,23 @@ def view(state: State) -> dict:
         'headlines': headlines(state.comparison['summary'], {
             id_ for id_, note in state.notes.items() if note.get('hidden')})
         if state.comparison else [],
-        'pictures': {p['id']: {side: _address(p[side]) for side in ('before', 'after')}
-                     for p in state.pictures},
+        'pictures': _addresses(state) if state.comparison else {},
         'notes': state.notes,
     }
 
 
-def _address(shot: str | None) -> str:
+def _addresses(state: State) -> dict[str, str]:
+    """By the id of the shot. The drawings of the holes are sent as they are."""
+    found = {id_: address for id_, shot in state.pictures.items() if (address := _address(shot['path']))}
+    for area in state.comparison['summary']['areas']:
+        found.update({id_: f'data:image/svg+xml,{quote(svg)}' for id_, svg in drawn(area).items()})
+    return found
+
+
+def _address(shot: str) -> str:
     """For the page to show it. The files keep their names, so the time tells a new one."""
     path = Path(shot) if shot else None
-    if not path or path.suffix != '.png' or not path.exists():
+    if not path or not path.exists():
         return ''
     return f'{path.as_uri()}?{path.stat().st_mtime_ns}'
 
@@ -44,7 +52,7 @@ def _shown(comparison: dict) -> dict:
     """What the palette lists: the same areas as the report."""
     summary = comparison['summary']
     return {**{k: comparison[k] for k in ('job', 'before', 'after', 'warnings')},
-            'areas': [{k: v for k, v in a.items() if k not in ('facts', 'paths')} for a in summary['areas']],
+            'areas': [{k: v for k, v in a.items() if k != 'facts'} for a in summary['areas']],
             'check': summary['check']}
 
 
@@ -62,7 +70,7 @@ def show_job(state: State, job: dict | None, versions: list[dict], older_open: i
     state.older_open = older_open
 
 
-def show_comparison(state: State, comparison: dict, pictures: list[dict]) -> None:
+def show_comparison(state: State, comparison: dict, pictures: dict[str, dict]) -> None:
     folder = store.job_dir(comparison['after']['id'])
     state.folder = folder
     state.notes = store.load_notes(folder, comparison['base'])
@@ -70,7 +78,7 @@ def show_comparison(state: State, comparison: dict, pictures: list[dict]) -> Non
 
 
 def close_comparison(state: State) -> None:
-    state.comparison, state.pictures, state.notes, state.folder = None, [], {}, None
+    state.comparison, state.pictures, state.notes, state.folder = None, {}, {}, None
 
 
 def set_note(state: State, id_: str, text: str) -> None:

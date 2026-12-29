@@ -8,7 +8,7 @@ import pytest
 from camchanges_commands.commandPalette import actions
 from camchanges_commands.commandPalette.comparing import Comparing
 from camchanges_commands.commandPalette.state import State
-from camchanges_lib import matching, pdf, pictures, read_cam, report, store, tools, values, versions, views
+from camchanges_lib import drawings, matching, pdf, pictures, read_cam, report, store, tools, values, versions, views
 from camchanges_lib.guarded import unversioned, words
 from camchanges_tests import fake_fusion as f
 from camchanges_tests.samples import adaptive, history, tool
@@ -190,10 +190,9 @@ def test_a_whole_run_at_a_time_from_history(home):
     assert copy not in (old, now) and copy.closed_with is False
     assert old.closed_with is False      # closed, and never saved
     assert now.closed_with is None       # the user's own document stays open
-    part, area = run.result_pictures()
-    assert (part['id'], area['id']) == ('cad', 'area:rough:10')
-    assert Path(part['before']).read_text() == 'png []'
-    assert Path(area['before']).read_text() == Path(area['after']).read_text() == "png ['A']"
+    assert {id_: Path(shot['path']).read_text() for id_, shot in run.result_pictures().items()} == {
+        'cad|before': 'png []', 'cad|now': 'png []',
+        'area:rough:10|before|0': "png ['A']", 'area:rough:10|now|0': "png ['A']"}
     log = (home / 'last-run.txt').read_text(encoding='utf-8')
     assert 'operation ids in both: 1, only older: 0' in log
 
@@ -214,7 +213,7 @@ def test_an_older_one_the_user_opened_is_used_and_left_open(home):
     # They just opened the older one, so that is the one in front.
     app = make_app(old, now, f.Documents([now, old], {2: old, 3: now}), front=old)
     run = finish(app, {'kind': 'open'})
-    assert len(run.result_pictures()) == 2   # taken in copies
+    assert all(shot['path'] for shot in run.result_pictures().values())   # taken in copies
     assert old.root.isSketchFolderLightBulbOn is True
     [entry] = [e for s in run.comparison['sections'] if s['kind'] == 'setup' for e in s['entries']]
     assert (entry['changes'][0]['before'], entry['changes'][0]['after']) == ('0.5 in', '0.25 in')
@@ -280,15 +279,16 @@ def test_failed_pictures_do_not_stop_the_report(home, monkeypatch):
     monkeypatch.setattr(pictures, 'take', refuse)
     old, now = documents()
     run = finish(make_app(old, now), AT)
-    assert run.result_pictures() == []
+    assert not any(shot['path'] for shot in run.result_pictures().values())
     assert any('did not give every picture' in w for w in run.comparison['warnings'])
     assert old.closed_with is False
 
 
 # --- pictures plan ------------------------------------------------------------------
 
-def _path(id_, box, axis=(0, 0, 1), state='valid'):
-    return {'id': id_, 'axis': list(axis), 'state': state, 'boxes': [box]}
+def _step(id_, box, axis=(0, 0, 1), state='valid', **more):
+    return {'method': 'Contour', 'tool': '1/2 in flat', 'figures': 'F100', 'times': 1, 'sides': ['+Z'],
+            'paths': [{'id': id_, 'axis': list(axis), 'state': state, 'boxes': [box]}], **more}
 
 
 def _plan(*areas, part=()):
@@ -296,22 +296,43 @@ def _plan(*areas, part=()):
     return views.plan(side, side, {'summary': {'cad': {'part': part}, 'areas': areas}})
 
 
-def test_both_sides_share_one_camera_around_what_either_cuts():
-    paths = {'before': [_path('1', [1, 1, 0, 2, 2, 1])], 'after': [_path('2', [1, 1, 0, 6, 2, 1])]}
-    whole, pair = _plan(an_area(kind='local', paths=paths), part=['Part'])
-    assert (whole['id'], whole['toolpaths'], whole['camera']['target']) == ('cad', False, [5, 5, 1])
-    assert pair['operations'] == {'before': ['1'], 'after': ['2']}
-    assert pair['camera']['target'] == [3.5, 1.5, 0.5]
-    eye = [e - t for e, t in zip(pair['camera']['eye'], pair['camera']['target'])]
+def test_each_step_is_a_picture_from_one_camera_around_what_either_version_cuts():
+    area = an_area(kind='local', group='finish', before=[_step('1', [1, 1, 0, 2, 2, 1])],
+                   now=[_step('2', [1, 1, 0, 6, 2, 1]), _step('3', [1, 1, 0, 2, 2, 1])])
+    *whole, one, two, three = _plan(area, part=['Part'])
+    assert [(s['id'], s['toolpaths'], s['camera']['target']) for s in whole] == [
+        ('cad|before', False, [5, 5, 1]), ('cad|now', False, [5, 5, 1])]
+    assert [(s['id'], s['side'], s['operations']) for s in (one, two, three)] == [
+        ('area:rough:1|before|0', 'before', ['1']), ('area:rough:1|now|0', 'after', ['2']),
+        ('area:rough:1|now|1', 'after', ['3'])]
+    assert one['camera'] == two['camera'] == three['camera'] and one['camera']['target'] == [3.5, 1.5, 0.5]
+    eye = [e - t for e, t in zip(one['camera']['eye'], one['camera']['target'])]
     assert eye[2] > 2 * abs(eye[0]) and eye[2] > 2 * abs(eye[1])   # from the tool's side
 
 
 def test_a_toolpath_out_of_date_gives_words_instead_of_an_old_picture():
     box = [1, 1, 0, 2, 2, 1]
-    [pair] = _plan(an_area(paths={'before': [_path('1', box, state='out of date')], 'after': [_path('2', box)]}))
-    assert pair['operations'] == {'before': [], 'after': ['2']}
-    page = report.build(COMPARISON, {}, [{'id': 'area:rough:1', 'before': pair['missing']['before'], 'after': None}])
-    assert 'Before: no picture, its toolpath is out of date or missing' in page
+    [old, new] = _plan(an_area(before=[_step('1', box, state='out of date')], now=[_step('2', box)]))
+    assert (old['operations'], new['operations']) == ([], ['2'])
+    page = report.build(COMPARISON, {}, {old['id']: {'path': '', 'missing': old['missing'], 'marks': []}})
+    assert 'toolpath out of date or missing' in page
+
+
+def test_a_job_with_very_many_steps_takes_whole_areas_only():
+    areas_ = [an_area(id=f'area:local:{n}', before=[], now=[_step(str(n), [1, 1, 0, 2, 2, 1])] * 5) for n in range(20)]
+    shots = _plan(*areas_)
+    assert len(shots) == 45 and len({s['id'].split('|')[0] for s in shots}) == 9
+
+
+def test_holes_are_shown_on_one_picture_of_the_part_where_they_are():
+    hole = an_area(kind='hole', group='hole', before=[_step('1', [1, 1, 0, 2, 2, 2])],
+                   now=[_step('2', [1, 1, 0, 2, 2, 2]), _step('3', [1, 1, 0, 2, 2, 2])])
+    middle = an_area(id='area:hole:9', kind='hole', group='hole', before=[], now=[_step('9', [4, 4, 0, 6, 6, 2])])
+    [shot] = _plan(hole, middle)
+    assert (shot['side'], shot['toolpaths'], shot['seen']) == ('after', False, '+Z')
+    corner, center = shot['marks']   # one mark for a place, however many steps cut it
+    assert (center['area'], center['x'], center['y']) == ('area:hole:9', 0.5, 0.5)
+    assert corner['x'] < 0.5 < corner['y']   # left and below, as the hole is in the part
 
 
 def test_a_part_inside_an_occurrence_stays_visible():
@@ -328,11 +349,6 @@ def test_a_part_inside_an_occurrence_stays_visible():
                                  doc.products.itemByProductType('CAMProductType'))
     assert (holder.isLightBulbOn, vise.isLightBulbOn, part.isLightBulbOn) == (True, False, True)
     assert part.isSelectable is False
-
-
-def test_drilled_holes_get_no_picture():
-    paths = {'before': [_path('1', [1, 1, 0, 2, 2, 1])], 'after': []}
-    assert _plan(an_area(kind='hole', paths=paths)) == []
 
 
 def test_a_picture_fusion_did_not_redraw_is_left_out(monkeypatch, tmp_path):
@@ -360,11 +376,30 @@ def test_only_the_part_is_shown_and_linked_designs_are_left_alone():
     assert part.appearance is light and not hasattr(jaw, 'appearance')
 
 
+# --- drawings of holes ---------------------------------------------------------------
+
+def _made(method, tool, hole):
+    return {'method': method, 'tool': tool, 'hole': hole, 'radius': 0, 'tip': None}
+
+
+def test_a_hole_is_drawn_as_wide_as_each_step_leaves_it():
+    found = [_made('Spot', 6.35, None), _made('Drill', 2.0, 2.0), _made('Bore', 1.5875, 4.0)]
+    spot, drill, bore = drawings.steps(found, drawings.widest(found))
+    assert 'spot</text>' in spot
+    assert 'Ø 2 mm (0.079 in)' in drill and 'width="37.0"' in drill   # half of the bore
+    assert 'width="74.0"' in bore and 'width="37.0"' in bore          # what was there, and what is new
+
+
+def test_a_hole_whose_size_is_not_known_says_so():
+    [svg] = drawings.steps([_made('Contour', 6.35, None)], 6.35)
+    assert 'hole size not known' in svg
+
+
 # --- notes, names, report -----------------------------------------------------------
 
 def an_area(**more):
-    step = {'method': 'Rough', 'tool': '1/2 in bull', 'figures': 'F100', 'times': 1}
-    return {'id': 'area:rough:1', 'title': 'Roughing', 'kind': 'rough', 'status': 'changed',
+    step = {'method': 'Rough', 'tool': '1/2 in bull', 'figures': 'F100', 'times': 1, 'sides': [], 'paths': []}
+    return {'id': 'area:rough:1', 'title': 'Roughing', 'kind': 'rough', 'group': 'rough', 'status': 'changed',
             'sure': True, 'before': [step], 'now': [{**step, 'figures': 'F80'}], 'also': [],
             'edits': 1, 'switched': '', 'names': ['Rough <1>'],
             'paths': {'before': [], 'after': []}, 'timeBefore': 60, 'timeNow': 90,
@@ -390,10 +425,10 @@ COMPARISON = comparison_of(an_area())
 
 def test_notes_are_kept_for_the_next_time(home):
     first = State()
-    actions.show_comparison(first, COMPARISON, [])
+    actions.show_comparison(first, COMPARISON, {})
     actions.set_note(first, 'area:rough:1', ' chatter ')
     again = State()
-    actions.show_comparison(again, COMPARISON, [])
+    actions.show_comparison(again, COMPARISON, {})
     assert again.notes == {'area:rough:1': {'text': 'chatter'}}
     actions.set_note(again, 'area:rough:1', '')
     assert again.notes == {}
@@ -401,10 +436,10 @@ def test_notes_are_kept_for_the_next_time(home):
 
 def test_notes_survive_an_update_that_reads_more(home):
     first = State()
-    actions.show_comparison(first, COMPARISON, [])
+    actions.show_comparison(first, COMPARISON, {})
     actions.set_note(first, 'area:rough:1', 'chatter')
     again = State()
-    actions.show_comparison(again, {**COMPARISON, 'base': 'read-differently'}, [])
+    actions.show_comparison(again, {**COMPARISON, 'base': 'read-differently'}, {})
     assert again.notes == {'area:rough:1': {'text': 'chatter'}}
 
 
@@ -414,7 +449,7 @@ def test_report_name_is_one_windows_accepts():
 
 
 def test_report_escapes_names_and_carries_notes():
-    page = report.build(COMPARISON, {'area:rough:1': {'text': 'a < b'}, 'general': {'text': 'x & y'}}, [])
+    page = report.build(COMPARISON, {'area:rough:1': {'text': 'a < b'}, 'general': {'text': 'x & y'}}, {})
     assert 'Bracket &lt;A/B&gt;' in page and '<A/B>' not in page
     assert '<b>Why:</b> a &lt; b' in page
     assert '“Rough &lt;1&gt;”' in page and '<b>From the shop:</b> x &amp; y' in page
@@ -422,7 +457,7 @@ def test_report_escapes_names_and_carries_notes():
 
 
 def test_an_area_left_out_is_not_in_the_report():
-    page = report.build(COMPARISON, {'area:rough:1': {'hidden': True}}, [])
+    page = report.build(COMPARISON, {'area:rough:1': {'hidden': True}}, {})
     assert 'Rough' not in page.split('</style>')[1]
 
 

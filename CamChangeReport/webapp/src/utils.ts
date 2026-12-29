@@ -23,6 +23,17 @@ export function stepText(step: Step): string {
   return `${step.times > 1 ? `${step.times} × ` : ''}${step.method}, ${step.tool}`
 }
 
+/** The same as `shot_id` in views.py. */
+export function shotId(areaId: string, side: 'before' | 'now', step: number): string {
+  return `${areaId}|${side}|${step}`
+}
+
+/** "from +Y and −Y" */
+export function sidesText(steps: Step[]): string {
+  const sides = [...new Set(steps.flatMap((s) => s.sides))]
+  return sides.length > 0 ? `from ${sides.join(' and ')}` : ''
+}
+
 /** A mark can be left from an area that is no longer there. */
 export function hiddenCount(areas: { id: string }[], notes: Record<string, Note>): number {
   return areas.filter((a) => notes[a.id]?.hidden).length

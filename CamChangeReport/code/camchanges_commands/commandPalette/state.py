@@ -15,7 +15,7 @@ class State:
     error: str = ''
     notice: str = ''
     comparison: dict | None = None
-    pictures: list[dict] = field(default_factory=list)
+    pictures: dict[str, dict] = field(default_factory=dict)
     notes: dict[str, dict] = field(default_factory=dict)
     folder: Path | None = None         # where this program's files are kept
 

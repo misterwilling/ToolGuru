@@ -62,6 +62,14 @@ def test_a_drill_turned_into_the_spot_of_a_new_drill_is_one_hole():
     assert ('Holes', '5 mm hole: now drilled, then reamed (was drilled).') in summary.headlines(result)
 
 
+def test_a_milled_hole_is_as_wide_as_its_picked_geometry_and_stock():
+    result = summed([op(7, '5mm drill', 'drill', 3, [HOLE])],
+                    [op(7, '5mm drill', 'drill', 3, [HOLE]), op(8, '5mm mill', 'bore', 2, [HOLE], stockToLeave=-0.01)])
+    [area] = result['areas']
+    assert [round(s['hole']['hole'], 3) for s in area['now']] == [5.08, 5.508]
+    assert area['now'][1]['sides'] == ['+Z']
+
+
 def test_a_pointed_tool_after_the_drill_is_an_edge_break():
     hole = [op(1, 'Drill', 'drill', 3, [HOLE])]
     result = summed(hole + [op(2, 'Csk', 'drill', 4, [HOLE])], hole + [op(3, 'Edge', 'contour2d', 5, [HOLE])])
@@ -134,7 +142,7 @@ def test_what_could_scrap_a_part_is_always_told():
         each['settings']['compensationType'] = {'t': 'Compensation Type', 's': True, 'v': value,
                                                 'n': shown, 'e': f"'{value}'", 'w': True}
     comparison = compare.compare(program(old), program(new, op(2, '4mm drill', 'drill', 3, [HOLE])))
-    page = report.build(comparison, {}, [], report.LEVELS - 1)
+    page = report.build(comparison, {}, {}, report.LEVELS - 1)
     assert '“Boss”: cutter compensation Wear → In computer.' in page
     assert '“Boss” −0.002 radial' in page
     assert '“4mm drill” uses a 5.08 mm drill.' in page
@@ -158,7 +166,7 @@ def test_a_long_program_is_cut_short_openly_and_never_a_reason():
     comparison = compare.compare(program(*before), program(*after))
     assert len(comparison['summary']['areas']) == 40
     least = comparison['summary']['areas'][0]
-    page = report.build(comparison, {least['id']: {'text': 'broke'}}, [], report.LEVELS - 1)
+    page = report.build(comparison, {least['id']: {'text': 'broke'}}, {}, report.LEVELS - 1)
     assert page.count('class="card"') == 9   # the cap of the shortest report
     assert '<b>Why:</b> broke' in page and 'Only in the table on page 1:' in page
 

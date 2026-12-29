@@ -34,7 +34,7 @@ class Comparing:
         self.after: dict = {}
         self.comparison: dict = {}
         self.plan: list[dict] = []
-        self.taken: dict[str, dict[int, str]] = {'before': {}, 'after': {}}
+        self.taken: dict[str, str] = {}
         self.log: list[str] = [f"source: {source['kind']}"]
         self.steps = [
             ('opening the older version…', self._open),
@@ -59,12 +59,10 @@ class Comparing:
             self.write_log()
         return bool(self.steps)
 
-    def result_pictures(self) -> list[dict]:
-        """For each side a file, or in words why there is none."""
-        return [{'id': pair['id'], **{side: self.taken[side].get(n) or pair['missing'].get(side)
-                                      for side in ('before', 'after')}}
-                for n, pair in enumerate(self.plan)
-                if n in self.taken['before'] or n in self.taken['after']]
+    def result_pictures(self) -> dict[str, dict]:
+        """By the id of the shot: a file, or in words why there is none."""
+        return {shot['id']: {'path': self.taken.get(shot['id'], ''), 'missing': shot['missing'],
+                             'marks': shot['marks'], 'seen': shot['seen']} for shot in self.plan}
 
     def clean_up(self) -> None:
         """Close what was opened for this. Never saves."""
@@ -154,27 +152,26 @@ class Comparing:
         return snapshot
 
     def _pictures_before(self, app: adsk.core.Application) -> None:
-        self.taken['before'] = self._pictures(app, self.old, 'before')
+        self._pictures(app, self.old, 'before')
         self.clean_up()
 
     def _pictures_after(self, app: adsk.core.Application) -> None:
-        self.taken['after'] = self._pictures(app, self.now, 'after')
+        self._pictures(app, self.now, 'after')
         self.clean_up()
         if self.plan and self.now.isModified:
             self.comparison['warnings'].append(
                 'The pictures of your version show it as last saved, without your unsaved edits.')
 
-    def _pictures(self, app: adsk.core.Application, doc: adsk.core.Document, side: str
-                  ) -> dict[int, str]:
+    def _pictures(self, app: adsk.core.Application, doc: adsk.core.Document, side: str) -> None:
         """A report without pictures is still worth having, so a failure here
         is told and does not stop the comparison."""
-        due = [p for p in self.plan if p['operations'][side] or not p['toolpaths']]
+        due = [s for s in self.plan if s['side'] == side and not s['missing']]
         if not due:
-            return {}
+            return
         folder = self.folder / 'pictures'
         folder.mkdir(exist_ok=True)
         try:
-            taken = pictures.take(app, self._own_copy(app, doc), side, self.plan, folder)
+            taken = pictures.take(app, self._own_copy(app, doc), due, folder)
         except (RuntimeError, versions.CannotCompare, read_cam.NoProgram) as error:
             self.log.append(f'pictures {side} failed: {error}')
             taken = {}
@@ -183,7 +180,7 @@ class Comparing:
             name = 'older' if side == 'before' else 'current'
             self.comparison['warnings'].append(
                 f'Fusion did not give every picture of the {name} version.')
-        return taken
+        self.taken.update(taken)
 
     def _own_copy(self, app: adsk.core.Application, doc: adsk.core.Document
                   ) -> adsk.core.Document:

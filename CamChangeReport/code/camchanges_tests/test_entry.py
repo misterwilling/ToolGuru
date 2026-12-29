@@ -63,7 +63,7 @@ def test_from_opening_to_pdf(palette, monkeypatch):
     monkeypatch.setattr(pdf, 'print_page',
                         lambda browser, page, out: printed.append(page.read_text('utf-8')) or bool(
                             out.write_bytes(b'new')))
-    sizes = iter([6, 4, 4])   # too long at first, so a shorter one is made
+    sizes = iter([7, 6, 6])   # too long at first, so a shorter one is made
     monkeypatch.setattr(pdf, 'pages', lambda out: next(sizes))
     monkeypatch.setattr(entry.os, 'startfile', opened.append, raising=False)
     _, view = palette.click('make_report')

@@ -1,9 +1,11 @@
 # CAM Change Report
 
 A Fusion add-in that compares a CAM program with an older state of itself and
-writes a PDF of at most four pages for the programmer. Page 1 has every changed
+writes a PDF of at most six pages for the programmer. Page 1 has every changed
 area in one table and what to check before reusing them. After it, each area has
-its toolpaths and steps before and now, with the reasons somebody typed.
+its steps before and now with a picture of each one's toolpath, and the reasons
+somebody typed. Holes get a drawing of each step instead, made from the tool and
+hole sizes, and a picture of the part that shows where they are.
 
 Operations are matched by where they cut, not by name or id, so a drill that
 became a spot, a drill and a ream reads as one replaced hole. The rules are in
@@ -35,8 +37,8 @@ itself and closes without saving. They show the last saved state.
 
 ## What it cannot do
 
-- Show a picture of a toolpath that is out of date: it says so instead. Holes and
-  flats get no picture, because a new tool hardly changes how they look.
+- Show a picture of a toolpath that is out of date: it says so instead.
+- Draw the depth of a hole to scale. Only the widths in those drawings are.
 - Compare toolpaths move by move: Fusion does not give add-ins the moves. It
   compares cutting time and distance, and the settings behind them.
 - Tell CAD features apart in an imported model such as a STEP file. It compares
