@@ -287,7 +287,7 @@ def test_failed_pictures_do_not_stop_the_report(home, monkeypatch):
 # --- pictures plan ------------------------------------------------------------------
 
 def _step(id_, box, axis=(0, 0, 1), state='valid', **more):
-    return {'method': 'Contour', 'tool': '1/2 in flat', 'figures': 'F100', 'times': 1, 'sides': ['+Z'],
+    return {'method': 'Contour', 'tool': '1/2 in flat', 'figures': 'F100', 'times': 1, 'sides': ['+Z'], 'cutters': ['T1'],
             'paths': [{'id': id_, 'axis': list(axis), 'state': state, 'boxes': [box]}], **more}
 
 
@@ -447,7 +447,7 @@ def test_a_hole_whose_size_is_not_known_says_so():
 # --- notes, names, report -----------------------------------------------------------
 
 def an_area(**more):
-    step = {'method': 'Rough', 'tool': '1/2 in bull', 'figures': 'F100', 'times': 1, 'sides': [], 'paths': []}
+    step = {'method': 'Rough', 'tool': '1/2 in bull', 'figures': 'F100', 'times': 1, 'sides': [], 'paths': [], 'cutters': ['T1']}
     return {'id': 'area:rough:1', 'title': 'Roughing', 'kind': 'rough', 'group': 'rough', 'status': 'changed',
             'sure': True, 'before': [step], 'now': [{**step, 'figures': 'F80'}], 'also': [],
             'edits': 1, 'switched': '', 'names': ['Rough <1>'],
@@ -463,7 +463,7 @@ def comparison_of(*areas, **more):
         'after': {'id': 'x', 'label': 'Your version', 'saved_by': 'M', 'saved_on': '', 'unsaved': True},
         'summary': {
             'unit': 'in', 'facts': dict(operations=[1, 1], tools=[1, 1], setups=[1, 1], time=[60, 90]),
-            'setup': [], 'areas': list(areas), 'check': [], 'order': [], 'tools': {'now': [], 'gone': []},
+            'setup': [], 'areas': list(areas), 'check': [], 'order': [], 'axes': '', 'tools': {'now': [], 'gone': []},
             'cad': dict(known=True, part=[], other=[], dimensions=[], features={}, reshaped=0),
             'edits': 1, 'edited': 1, **more},
     }

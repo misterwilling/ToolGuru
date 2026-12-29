@@ -307,11 +307,37 @@ def test_a_holder_of_another_taper_and_an_old_note_are_told(monkeypatch):
     for p in (old, new):
         p['setups'][0]['notes'] = 'Outside is done on the EDM'
     assert told(compare.compare(old, new)['summary']) == [
-        'T83 is in a BT 40 holder; the others that give a taper are CAT 40.',
-        'The note of “Setup1” was not changed. Check that it still fits: “Outside is done on the EDM”']
+        'The note of “Setup1” was not changed: “Outside is done on the EDM” Ask the shop where it differs from this report.',
+        'T83 is in a BT 40 holder; the others that give a taper are CAT 40.']
 
 
 def test_a_turned_work_axis_says_how_far():
     flat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     half = [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     assert compare._turn(flat, half) == "work axes turned 180° about the model's Z"
+
+
+STRAIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 2, 0, 0, 0, 1]      # its origin is on top of PART
+TURNED = [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 2, 0, 0, 0, 1]     # half a turn about X
+
+
+def in_axes(wcs, *operations):
+    return {**(p := program(*operations)), 'setups': [{**p['setups'][0], 'wcs': wcs}]}
+
+
+def test_a_name_that_fits_the_turned_work_axes_is_no_warning():
+    old = in_axes(STRAIGHT, op(1, 'Flat Z+', 'flat', 1, axis=UP), op(2, 'Rough Z-', 'adaptive', 1, axis=DOWN))
+    new = in_axes(TURNED, op(1, 'Flat Z+', 'flat', 1, axis=DOWN), op(2, 'Rough Z-', 'adaptive', 2, axis=DOWN))
+    result = compare.compare(old, new)['summary']
+    assert told(result) == ['Names that no longer fit: “Rough Z-” cuts from work +Z.']
+    assert result['axes'] == ('Sides in this report are the model’s. In the work axes now, model −Z is +Z.')
+    assert compare.compare(old, old)['summary']['axes'] == ''
+
+
+@pytest.mark.parametrize('bottom, past, short', [(-1.0, 0, True), (-2.0, 0, False), (-2.1, 0.1, False), (-1.8, 0, False)])
+def test_a_drill_that_stops_inside_the_hole_is_not_through(bottom, past, short):
+    drill = op(1, 'Hole', 'drill', 3, [HOLE])
+    drill['settings'].update({'bottomHeight_value': {'v': bottom}, 'breakThroughDepth': {'v': past},
+                              'drillTipThroughBottom': {'v': bool(past)}})
+    record = {'op': drill, 'axis': '+Z', 'wcs': STRAIGHT}
+    assert summary._part_way(record, HOLE, 2) is short

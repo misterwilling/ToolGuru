@@ -188,6 +188,8 @@ def _points(summary: dict, hidden: set[str]) -> str:
     if more and not any(lead == 'Part' for lead, _ in points):
         points.insert(0, ('CAD', ''))
     points = [(lead, text + more if lead in ('Part', 'CAD') else text) for lead, text in points]
+    if summary['axes']:
+        points.append(('Sides', summary['axes']))
     if not summary['areas'] and not summary['setup'] and not summary['edits']:
         points.append(('Program', 'No change was found in the setups and operations.'))
     elif not summary['areas'] and summary['edits']:
@@ -234,14 +236,14 @@ def _table(areas: list[dict]) -> str:
             f'<tr class="{a["group"]}"><td><span class="number">{a["number"]}</span></td><td><b>{escape(a["title"])}</b>{_tag(a)}</td>'
             f'<td>{escape(" + ".join(_cutters(a["before"]))) or "<span class=quiet>no separate step</span>"}</td>'
             f'<td><b>{escape(" + ".join(_cutters(a["now"]))) or "not cut now"}</b></td>'
-            f'<td>{old if old == new else f"{old} → <b>{new}</b>"}</td>'
+            f'<td style="white-space:nowrap">{old if old == new else f"{old} → <b>{new}</b>"}</td>'
             f'<td><div class="times"><span>{time(a, "before", "timeBefore")}</span><b>{time(a, "now", "timeNow")}</b></div>'
             f'{bar(a["timeBefore"], "before")}{bar(a["timeNow"], "now")}</td></tr>')
     rest = areas[_MOST_ROWS:]
     more = f'<p class="small">Also changed: {escape(", ".join(a["title"] for a in rest))}.</p>' if rest else ''
-    widths = ''.join(f'<col style="width:{w}%">' for w in (5, 19, 26, 28, 7, 15))
+    widths = ''.join(f'<col style="width:{w}%">' for w in (5, 20, 19, 36, 8, 12))
     return (f'{_band("At a glance")}<table class="glance"><colgroup>{widths}</colgroup><thead><tr><th></th><th>Area of the part</th>'
-            '<th>Cutters before</th><th>Cutters now</th><th title="Operations">Ops</th><th>Time: before, now (solid)</th></tr></thead>'
+            '<th>Cutters before</th><th>Cutters now</th><th title="Operations">Ops</th><th>Time (now solid)</th></tr></thead>'
             f'<tbody>{rows}</tbody></table>{more}')
 
 
@@ -269,7 +271,7 @@ def _order(summary: dict, areas: list[dict]) -> str:
     if not lines or sum(len(o['areas']) for o in summary['order']) > _MOST_ROWS * 2:
         return ''
     same = any('' in o['areas'] for o in summary['order'])
-    return (f'<p class="run"><b>Order the program runs now</b>{" (· is unchanged work)" if same else ""}: '
+    return (f'<p class="run"><b>Order the program runs now</b> by area{", · is unchanged work" if same else ""}. Operations of one area in a row have one number. '
             f'{"; ".join(lines)}</p>')
 
 
@@ -328,7 +330,10 @@ def _rows(areas: list[dict], pictures: dict[str, dict], caps: dict) -> list[str]
             rows.append([area])
     out = []
     for row in rows:
-        size = max(_size(row, caps), min(_SMALLEST, caps['size']))
+        size = _size(row, caps)
+        if size < min(_SMALLEST, caps['size']):   # its two sides go below each other
+            most = max(_shown(row[0], side, caps) for side in ('before', 'now'))
+            size = min((_ACROSS - 7 - most * 1.5) / most, caps['size'])
         out.append('<div class="row">' + ''.join(_card(a, pictures, caps, size) for a in row) + '</div>')
     return out
 
@@ -431,7 +436,7 @@ def _nothing(area: dict, now: bool) -> str:
 
 def _same(step: dict, before: list[dict]) -> list[dict]:
     return [s for s in before if (s['method'].split(',')[0], s['tool'])
-            == (step['method'].split(',')[0], step['tool'])]
+            == (step['method'].split(',')[0], step['tool']) and set(s['cutters']) & set(step['cutters'])]
 
 
 def _figures(step: dict, same: list[dict]) -> str:
@@ -456,8 +461,8 @@ def _picture(shot: dict | None, number: int) -> str:
 
 def _rings(marks: list[dict]) -> str:
     return ('<svg viewBox="0 0 400 300">' + ''.join(
-        f'<circle cx="{m["x"] * 400:.1f}" cy="{m["y"] * 300:.1f}" r="{max(m["r"] * 300 + 8, 18):.1f}" fill="none" '
-        'stroke="#c0261c" stroke-width="5"/>' for m in marks) + '</svg>') if marks else ''
+        f'<circle cx="{m["x"] * 400:.1f}" cy="{m["y"] * 300:.1f}" r="{max(m["r"] * 300 + 11, 20):.1f}" fill="none" '
+        'stroke="#c0261c" stroke-width="3.5"/>' for m in marks) + '</svg>') if marks else ''
 
 
 def _image(svg: str, number: int) -> str:

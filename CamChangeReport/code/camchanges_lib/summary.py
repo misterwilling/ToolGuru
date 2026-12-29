@@ -219,16 +219,59 @@ def _hole(record: dict) -> dict:
                  ) if (record['op']['settings'].get('useStockToLeave') or {}).get('v') is True else 0
         made = (wide[-1] - 2 * stock) * 10 if wide else None
     box, along = (record['place'] or [None])[0], 'XYZ'.find(axis[1:]) if len(axis) == 2 else -1
-    top, bottom = (_height(record['op'], n) for n in ('topHeight', 'bottomHeight'))
-    long = box[along + 3] - box[along] if box and along >= 0 else 0
-    # Measured from the top height, which is never below the hole, so this errs to 'through'.
-    part_way = (record['op']['strategy'] == 'drill' and made is not None and long > 0.01
-                and None not in (top, bottom) and top - bottom < 0.95 * long)
+    part_way = made is not None and _part_way(record, box, along)
     spot = (record['op']['settings'].get('toChamferDiameter') or {})
     return {'partWay': part_way, 'spot': spot['v'] * 10 if spot.get('s') and isinstance(
                 spot.get('v'), (int, float)) and record.get('spot') else None,
             'method': _method(record).split(',')[0], 'tool': size, 'hole': made,
             'radius': (geometry.get('RE') or 0) * factor, 'tip': geometry.get('SIG')}
+
+
+def _part_way(record: dict, box: list[float] | None, along: int) -> bool:
+    """Whether a drill clearly stops inside the hole that was picked for it. Heights are
+    measured along the tool from the work origin."""
+    op, wcs = record['op'], record.get('wcs')
+    bottom = _height(op, 'bottomHeight')
+    if op['strategy'] != 'drill' or not box or along < 0 or not wcs or bottom is None:
+        return False
+    origin, up = wcs[4 * along + 3], record['axis'][0] == '+'
+    exit_ = box[along] - origin if up else origin - box[along + 3]
+
+    def value(name: str) -> object:
+        return (op['settings'].get(name) or {}).get('v')
+    past = value('breakThroughDepth') if value('drillTipThroughBottom') is True else 0
+    reach = bottom - (past if isinstance(past, (int, float)) else 0)
+    # A sloped edge makes the box longer than the hole, so a little short is no news.
+    return reach - exit_ > 0.15 * (box[along + 3] - box[along]) > 0.0015
+
+
+def _work_side(record: dict, axis: str = '') -> str:
+    """Where the tool comes from in the work axes, as '−Y'. '' where they are tilted."""
+    axis, wcs = axis or record['axis'], record.get('wcs')
+    if len(axis) != 2 or not wcs:
+        return ''
+    row, sign = 'XYZ'.index(axis[1]), 1 if axis[0] == '+' else -1
+    for k in range(3):
+        if abs(wcs[4 * row + k]) > 0.9998:
+            return ('+' if wcs[4 * row + k] * sign > 0 else '−') + 'XYZ'[k]
+    return ''
+
+
+def _axes_note(records: list[dict]) -> str:
+    """The sides in the report are the model's, which can be turned in the work offset."""
+    found: dict[str, list[str]] = {}
+    for r in records:
+        if r['side'] == 'after' and (work := _work_side(r)):
+            found.setdefault(f"{r['axis']} is {work}", [])
+            if r['setup'] not in found[f"{r['axis']} is {work}"]:
+                found[f"{r['axis']} is {work}"].append(r['setup'])
+    if all(text[:2] == text[-2:] for text in found):
+        return ''
+    setups = {r['setup'] for r in records if r['side'] == 'after'}
+    clear = len({text[:2] for text in found}) == len(found)
+    return ('Sides in this report are the model\u2019s. In the work axes now, ' + ', '.join(
+        f'model {text}' + ('' if clear or set(names) == setups else f' ({", ".join(names)})')
+        for text, names in sorted(found.items())) + '.')
 
 
 def _edge_steps(records: list[dict], side: _Side) -> list[dict]:
@@ -244,7 +287,7 @@ def _edge_steps(records: list[dict], side: _Side) -> list[dict]:
         figures = [f'S{_span(speeds, lambda v: f"{v:.0f}")}' if speeds else '',
                    f'F{_span(feeds, side.per_minute)}' if feeds else '']
         found.append({'method': method, 'tool': tool, 'times': len(members),
-                      'figures': ' · '.join(p for p in figures if p), 'sides': [axis] if axis else [],
+                      'figures': ' · '.join(p for p in figures if p), 'sides': [axis] if axis else [], 'cutters': _cutter_ids(members),
                       'paths': [_path(r) for r in members]})
     return found
 
@@ -257,7 +300,8 @@ def _steps(records: list[dict], side: _Side, hole: bool) -> list[dict]:
     for record in records:
         step = {'method': _method(record), 'tool': cutter(record['tool']),
                 'figures': ' · '.join(_figures(record, side)), 'times': 1,
-                'sides': [record['axis']] if record['axis'] else [], 'paths': [_path(record)]}
+                'sides': [record['axis']] if record['axis'] else [], 'paths': [_path(record)],
+                'cutters': _cutter_ids([record])}
         if hole:
             step['hole'] = _hole(record)
         if not hole and found and _same_path(found[-1], step):
@@ -275,7 +319,17 @@ def _steps(records: list[dict], side: _Side, hole: bool) -> list[dict]:
                 break
         else:
             found.append(step)
+    # 'stock 0' is worth saying only beside a step that leaves some.
+    if not hole and any(' stock' in f" {s['figures']}" for s in found):
+        for step in found:
+            if step['method'] == 'Contour' and 'stock' not in step['figures']:
+                step['figures'] += ' · stock 0'
     return found
+
+
+def _cutter_ids(records: list[dict]) -> list[str]:
+    """By the maker's number where there is one, as one cutter can get another number."""
+    return list(dict.fromkeys(r['tool'].get('product-id') or number(r['tool']) for r in records))
 
 
 def _same_path(a: dict, b: dict) -> bool:
@@ -395,7 +449,7 @@ def _shift(before: list[dict], after: list[dict], side: _Side) -> str:
     if any(abs(f[k] - found[0][k]) > 0.03 for f in found for k in range(3)):
         return ''
     mean = [sum(f[k] for f in found) / len(found) for k in range(3)]
-    parts = [f'{side.cm(abs(v))} {side.unit} in {"+" if v > 0 else "−"}{name}'
+    parts = [f'{side.cm(abs(v))} {side.unit} toward {"+" if v > 0 else "−"}{name}'
              for name, v in zip('XYZ', mean) if abs(v) > 0.03]
     return f'the hole{"" if len(new) == 1 else "s"} moved {" and ".join(parts)}' if parts else ''
 
@@ -503,7 +557,7 @@ def build(before: dict, after: dict, comparison: dict, unit: str, angle: float |
         'setup': _setup_lines(comparison, before, after, setup_pairs),
         'areas': found,
         'check': _check(records, side, edits, before, after, found),
-        'order': _order(records, found),
+        'order': _order(records, found), 'axes': _axes_note(records),
         'tools': _tools(old, new, found),
         'cad': _cad(before, after, comparison),
         'edits': sum(len(e['changes']) + len(e['follows']) for e in edits.values()),
@@ -604,9 +658,14 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict], before: dic
             opposite.setdefault(text, []).append((area['title'], [by_id[i] for i in ids]))
     for text, about in opposite.items():
         add(f'{_listed([title for title, _ in about], 6)}: {text}.', [r for _, rs in about for r in rs])
+    for text in _note_lines(before, after, found):
+        add(text, [])
     turned: dict[str, list[dict]] = {}
     for r in new:
         was = old.get(r['partner'] or '')
+        # The name still fits when the work axes were turned along with it.
+        if was and _work_side(was) and _work_side(was) == _work_side(r):
+            continue
         if was and was['axis'] and r['axis'] and was['axis'] != r['axis'] and r['op']['id'] not in sides_told:
             turned.setdefault(f"{was['axis']} → {r['axis']}", []).append(r)
     for sides, members in turned.items():
@@ -654,10 +713,14 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict], before: dic
         is_cutter = r['op']['strategy'] == 'drill' or r['role'] not in ('hole', 'point')
         if (is_cutter and not r.get('spot') and len(sizes) == 1 and actual
                 and abs(float(sizes[0]) - actual) > 0.011):
-            unlike.append((r, f"{_quoted_of([r])} uses a {cutter(r['tool'])}"
+            unlike.append((r, f"uses a {cutter(r['tool'])}"
                               + (f' ({values.number_text(actual, 3)} mm)' if r['tool'].get('unit') == 'inches' else '')))
-    if unlike:
-        add(f'The name gives another size than the cutter: {", ".join(t for _, t in unlike)}.', [r for r, _ in unlike])
+    for r in new:
+        named = re.search(r'(?<![A-Za-z])([XYZ])\s?([+\-−])(?!\d)', r['op']['name'])
+        work, was = _work_side(r), old.get(r['partner'] or '')
+        if (named and work and work[1] == named[1] and (work[0] == '+') != (named[2] == '+')
+                and not (was and was['op']['name'] == r['op']['name'] and _work_side(was) == work)):
+            unlike.append((r, f'cuts from work {work}'))
     holders = {number(r['tool']): t for r in new if (t := _taper(r['tool']))}
     counts = Counter(holders.values())
     if len(counts) > 1 and counts.most_common(1)[0][1] > 1:
@@ -675,12 +738,24 @@ def _check(records: list[dict], side: _Side, edits: dict[str, dict], before: dic
                 for c in edits[o['id']]['changes']) + '.', [])
     if off := [o['name'] for o in all_now if o.get('suppressed') and not was_off.get(o['id'], False)]:
         add(f'Switched off (suppressed): {", ".join(off)}.', [])
+    if unlike:
+        by_name: dict[str, list[str]] = {}
+        for r, text in unlike:
+            by_name.setdefault(_quoted_of([r]), []).append(text)
+        add('Names that no longer fit: ' + ', '.join(
+            f'{name} {" and ".join(dict.fromkeys(texts))}' for name, texts in by_name.items()) + '.',
+            [r for r, _ in unlike])
+    return lines
+
+
+def _note_lines(before: dict, after: dict, found: list[dict]) -> list[str]:
+    lines = []
     earlier = {s['id']: s.get('notes') for s in before['setups']}
     for s in after['setups']:
         note = ' '.join((s.get('notes') or '').split())
         if note and s.get('notes') == earlier.get(s['id']) and found:
-            add(f'The note of {_quoted([s["name"]])} was not changed. Check that it still fits: '
-                f'“{note[:_NOTE] + ("…" if len(note) > _NOTE else "")}”', [])
+            lines.append(f'The note of {_quoted([s["name"]])} was not changed: “{note[:_NOTE]}'
+                         f'{"…" if len(note) > _NOTE else ""}” Ask the shop where it differs from this report.')
     return lines
 
 
@@ -698,7 +773,9 @@ def _bottom(r: dict, was: dict | None, changes: list[dict], side: _Side) -> list
         return []
     old, new = (_height(x['op'], 'bottomHeight') for x in (was, r))
     origins = [[(x.get('wcs') or [0] * 16)[k] for k in (3, 7, 11)] for x in (was, r)]
-    if old is None or new is None or was['axis'] != r['axis'] or origins[0] != origins[1]:
+    if was['axis'] != r['axis']:
+        return []   # that it is cut from another side is told, and heights cannot be compared
+    if old is None or new is None or origins[0] != origins[1]:
         return [f"{_plain(c['label'])} {_minus(c['before'])} → {_minus(c['after'])}" for c in lines]
     if abs(new - old) < 1e-4:
         return []
@@ -772,12 +849,14 @@ def _tools(old: list[dict], new: list[dict], found: list[dict]) -> dict:
             'reach': f'{values.number_text(reach, 3)} {unit}' if isinstance(reach, (int, float)) else '',
             'used': [a['title'] for a in found if a['status'] != 'gone' and users & set(a['names'])],
         })
+    def by_number(n: str) -> int:
+        return int(n[1:]) if n[1:].isdigit() else 0
     rows.sort(key=lambda r: (r['status'] == 'kept' and not r['note'], int(r['number'][1:] or 0)
                              if r['number'][1:].isdigit() else 0))
     return {'now': rows, 'gone': [
         {'number': n, 'cutter': c, 'used': [a['title'] for a in found
                                             if f'{n} {c}'.strip() in a['facts']['before']['numbered']]}
-        for n, c in was if (n, c) not in now]}
+        for n, c in sorted(was, key=lambda key: by_number(key[0])) if (n, c) not in now]}
 
 
 def _cad(before: dict, after: dict, comparison: dict) -> dict:

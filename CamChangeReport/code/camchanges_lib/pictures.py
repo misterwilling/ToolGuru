@@ -48,12 +48,15 @@ def take(app: adsk.core.Application, copy: adsk.core.Document, shots: list[dict]
             wanted = shot['operations']
             if any(id_ not in operations for id_ in wanted):
                 continue
-            for k, box in boxes.items():
-                box.isChecked = k == _LEADS and shot['leads']
             path = folder / f'{shot["side"]}-{number}.png'
             path.unlink(missing_ok=True)
             if not opened.show(shot['cut']):
                 shot['cut'] = None
+            # After the cut part is drawn, and only what differs: every write while it shows,
+            # even of the same value, leaves a grey veil over the pictures that follow.
+            for k, box in boxes.items():
+                if box.isChecked != (k == _LEADS and shot['leads']):
+                    box.isChecked = not box.isChecked
             _aim(app.activeViewport, shot['cut']['camera'] if shot['cut'] else shot['camera'])
             if _draw(app.activeViewport, operations, wanted, path):
                 taken[shot['id']] = str(path)
