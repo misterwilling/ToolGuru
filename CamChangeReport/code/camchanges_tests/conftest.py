@@ -8,3 +8,7 @@ if _CODE not in sys.path:
 from camchanges_tests import fake_fusion  # noqa: E402
 
 fake_fusion.install()
+
+from camchanges_lib import pictures  # noqa: E402
+
+pictures._SETTLE_S = 0.0   # the fake draws at once

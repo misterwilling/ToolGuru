@@ -90,9 +90,8 @@ class Comparing:
                  'saved_by': str(self.source.get('who') or ''), 'saved_on': '', 'unsaved': False}
         if self.source['kind'] == 'version':
             number = int(self.source['version'])
-            listed = next((v for v in versions.numbered(file, '') if v['version'] == number), {})
-            found.update(label=f'Version {number}', saved_by=found['saved_by'] or listed.get('saved_by', ''),
-                         saved_on=listed.get('saved_on', ''))
+            listed = next((v for v in versions.numbered(file) if v['version'] == number), {})
+            found.update(label=f'Version {number}', saved_on=listed.get('saved_on', ''))
         elif self.source.get('time'):
             found['saved_on'] = versions.date_text(self._when())
         return found

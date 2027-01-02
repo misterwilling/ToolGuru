@@ -13,10 +13,8 @@ export interface ProgramFile {
 /** A numbered version. Most hubs now keep saves without numbering them. */
 export interface Version {
   version: number
-  saved_by: string
   saved_on: string
   comment: string
-  suggested: boolean
 }
 
 export interface Step {

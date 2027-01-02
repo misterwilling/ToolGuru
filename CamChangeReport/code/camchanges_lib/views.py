@@ -60,6 +60,22 @@ def plan(before: dict, after: dict, comparison: dict) -> list[dict]:
     return shots + _maps([a for a in areas if a['group'] == 'hole'], part, _union(stock) if stock else None)
 
 
+def pairs(area: dict) -> list[tuple[dict, dict]] | None:
+    """The steps of an area that were only edited, before and now. One picture of each is
+    enough then, with the figures that differ below it."""
+    old, new = area['before'], area['now']
+    if area['status'] != 'changed' or area['group'] == 'hole' or area['switched'] or len(old) != len(new):
+        return None
+    left, found = list(old), []
+    for step in new:
+        twin = next((s for s in left if all(s[k] == step[k] for k in ('method', 'tool', 'times', 'sides'))), None)
+        if twin is None:
+            return None
+        left.remove(twin)
+        found.append((twin, step))
+    return found
+
+
 def _shot(id_: str, version: str, camera: dict, operations: tuple | list = (), *,
           toolpaths: bool = True, leads: bool = False, missing: str = '', marks: tuple | list = (), lines: tuple | list = (),
           seen: str = '', cut: dict | None = None) -> dict:
@@ -74,6 +90,8 @@ def _of_area(area: dict, part: list[float]) -> list[dict]:
     shots = []
     cut = _cut(area, frame, part) if boxes else None
     for side, version in _SIDES.items():
+        if side == 'before' and pairs(area):
+            continue   # the picture of now stands for both
         for n, step in enumerate(area[side]):
             stale = any(p['state'] != 'valid' for p in step['paths'])
             camera = _camera(frame, _axis(step['paths']), part)

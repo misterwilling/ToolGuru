@@ -77,26 +77,20 @@ def describe(doc: adsk.core.Document) -> dict:
     }
 
 
-def numbered(file: adsk.core.DataFile, me: str) -> list[dict]:
-    """Numbered versions before this one, newest first. The newest one saved
-    by somebody else is marked: most likely the programmer's last."""
+def numbered(file: adsk.core.DataFile) -> list[dict]:
+    """Numbered versions before this one, newest first. Who saved each is left out: the
+    API names the last person to save the file for every version, History does not."""
     found = []
     for version in items(file.versions):
         if version.versionNumber >= file.versionNumber:
             continue
-        user = quiet(lambda: version.lastUpdatedBy)
         found.append({
             'version': version.versionNumber,
-            'saved_by': user.displayName if user else '',
             # For one version, `dateCreated` is when that version was saved.
             'saved_on': date_text(datetime.datetime.fromtimestamp(version.dateCreated)),
             'comment': quiet(lambda: version.description) or '',
         })
-    found.sort(key=lambda v: v['version'], reverse=True)
-    other = next((v for v in found if v['saved_by'] and v['saved_by'] != me), None)
-    for version in found:
-        version['suggested'] = version is other
-    return found
+    return sorted(found, key=lambda v: v['version'], reverse=True)
 
 
 def utc_stamp(local: datetime.datetime) -> str:

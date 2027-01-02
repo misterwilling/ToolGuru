@@ -95,12 +95,12 @@ def test_type_names_read_as_words():
 
 # --- versions and the whole run ------------------------------------------------------
 
-def test_the_last_version_by_someone_else_is_suggested():
+def test_the_list_names_nobody_because_fusion_names_the_last_person_for_all():
     files: list = []
-    for number, who in ((1, 'Programmer'), (2, 'Programmer'), (3, 'Me'), (4, 'Me')):
-        f.DataFile(number, files, who)
-    listed = versions.numbered(files[3], 'Me')
-    assert [(v['version'], v['suggested']) for v in listed] == [(3, False), (2, True), (1, False)]
+    for number in (1, 2, 3, 4):
+        f.DataFile(number, files, 'Last one to save')
+    listed = versions.numbered(files[3])
+    assert [v['version'] for v in listed] == [3, 2, 1] and 'Last one to save' not in str(listed)
 
 
 def test_a_time_from_history_becomes_the_end_of_that_second_in_utc():
@@ -192,7 +192,7 @@ def test_a_whole_run_at_a_time_from_history(home):
     assert now.closed_with is None       # the user's own document stays open
     assert {id_: Path(shot['path']).read_text() for id_, shot in run.result_pictures().items()} == {
         'cad|before': 'png []', 'cad|now': 'png []',
-        'area:rough:10|before|0': "png ['A']", 'area:rough:10|now|0': "png ['A']"}
+        'area:rough:10|now|0': "png ['A']"}
     log = (home / 'last-run.txt').read_text(encoding='utf-8')
     assert 'operation ids in both: 1, only older: 0' in log
 
@@ -312,8 +312,8 @@ def test_each_step_is_a_picture_from_one_camera_around_what_either_version_cuts(
 
 def test_a_toolpath_out_of_date_gives_words_instead_of_an_old_picture():
     box = [1, 1, 0, 2, 2, 1]
-    [old, new] = _plan(an_area(before=[_step('1', box, state='out of date')], now=[_step('2', box)]))
-    assert (old['operations'], new['operations']) == ([], ['2'])
+    [old] = _plan(an_area(before=[_step('1', box)], now=[_step('2', box, state='out of date')]))
+    assert old['operations'] == []
     page = report.build(COMPARISON, {}, {old['id']: {'path': '', 'missing': old['missing'], 'marks': []}})
     assert 'toolpath out of date or missing' in page
 
@@ -359,8 +359,9 @@ def test_a_small_feature_inside_the_part_is_cut_open():
 
 
 def test_a_part_that_cannot_be_cut_is_shown_whole():
-    light = types.SimpleNamespace(isLightBulbOn=True)
-    opened = pictures._Opened(None, [(object(), light)])
+    light, copy = types.SimpleNamespace(isLightBulbOn=True), object()
+    own = types.SimpleNamespace(parentDesign=types.SimpleNamespace(parentDocument=copy))
+    opened = pictures._Opened(copy, [(types.SimpleNamespace(parentComponent=own), light)])
     cut = views._cut(an_area(group='finish', before=[], now=[_step('1', [4, 4, 1, 6, 6, 2])]),
                      [4, 4, 1, 6, 6, 2], [0, 0, 0, 10, 10, 2])
     assert opened.show(cut) is False and light.isLightBulbOn is True
@@ -404,7 +405,7 @@ def test_a_picture_fusion_did_not_redraw_is_left_out(monkeypatch, tmp_path):
     stuck = types.SimpleNamespace(saveAsImageFileWithOptions=lambda options: bool(
         Path(options.filename).write_text('png of something else')))
     [operation] = [adaptive(10, 'A')]
-    assert pictures._draw(stuck, {'10': operation}, ['10'], tmp_path / 'p.png') is False
+    assert pictures._draw(stuck, pictures._Bulbs([operation]), ['10'], tmp_path / 'p.png') is False
 
 
 def test_only_the_part_is_shown_and_linked_designs_are_left_alone():
@@ -428,6 +429,15 @@ def test_only_the_part_is_shown_and_linked_designs_are_left_alone():
 
 def _made(method, tool, hole):
     return {'method': method, 'tool': tool, 'hole': hole, 'radius': 0, 'tip': None}
+
+
+def test_a_trimmed_toolpath_is_switched_with_what_fusion_keeps_below_it():
+    made, trim, sub, other = (adaptive(n, 'A') for n in (4, 59, 60, 5))
+    made.parent, trim.parent, sub.parent = f.setup(2, 'S', []), made, trim
+    bulbs = pictures._Bulbs([made, trim, sub, other])
+    assert sorted(bulbs.groups) == ['4', '5']
+    bulbs.switch(['4'], True)
+    assert [o.isLightBulbOn for o in (made, trim, sub, other)] == [True, True, True, False]
 
 
 def test_a_hole_is_drawn_as_wide_as_each_step_leaves_it():

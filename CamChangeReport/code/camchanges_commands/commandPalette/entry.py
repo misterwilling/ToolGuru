@@ -127,8 +127,7 @@ def _read_job(data: dict | None = None) -> None:
     app = adsk.core.Application.get()
     try:
         now, older = versions.current_and_older(app)
-        me = app.currentUser.displayName if app.currentUser else ''
-        actions.show_job(state, versions.describe(now), versions.numbered(now.dataFile, me),
+        actions.show_job(state, versions.describe(now), versions.numbered(now.dataFile),
                          len(older))
         if versions.is_behind(now):
             state.notice = ('Fusion has later changes to this program than the one that is open. '

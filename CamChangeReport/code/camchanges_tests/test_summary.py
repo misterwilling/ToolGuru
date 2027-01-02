@@ -411,3 +411,41 @@ def test_operations_that_were_only_renamed_take_one_line():
     assert ('Names', line) in summary.headlines(comparison['summary'])
     page = report.build(comparison, {}, {})
     assert line in page and 'Only small settings differ' not in page
+
+
+def test_a_depth_set_by_the_chamfer_is_not_compared_with_a_height():
+    def spot(mode, bottom, **more):
+        made = op(1, 'Spot', 'drill', 4, [HOLE], **more)
+        made['settings'].update(bottomHeight_mode={'t': 'Bottom', 's': True, 'v': mode, 'e': mode, 'w': True},
+                                bottomHeight_value={'t': 'b', 's': False, 'v': bottom, 'e': ''})
+        return [made, op(2, 'Drill', 'drill', 3, [HOLE])]
+    result = summed(spot('from wcs', 3.3), spot('to chamfer diameter', 0, tool_feedPlunge=9))
+    assert not [text for text in told(result) if 'deeper' in text or 'higher' in text]
+    assert not [text for area in result['areas'] for text in area['also'] if 'deeper' in text]
+
+
+def test_an_edge_break_gets_no_holder_warning_and_the_others_share_one():
+    deep = {'topHeight_value': 5 / IN, 'bottomHeight_value': 0}
+    now = [op(1, 'Ribs', 'contour2d', 1, [SLOT], **deep), op(2, 'Web', 'contour2d', 1, [[1, 7, 0, 2, 8, 2]], **deep),
+           op(3, 'Edge', 'chamfer2d', 5, [[8, 1, 0, 9, 2, 2]], **deep)]
+    assert told(summed([], now)) == ['“Ribs” cuts 1.9685 in deep and “Web” cuts 1.9685 in deep with a tool that '
+                                     'sticks out 1 in. Check that the holder clears.']
+
+
+def test_a_tool_that_took_over_the_same_work_replaces_the_old_one(monkeypatch):
+    monkeypatch.setitem(TOOLS, '20', cutter(20, 'flat end mill', 0.25, holder={}))
+    TOOLS['20']['geometry']['NOF'] = 3
+    monkeypatch.setitem(TOOLS['2']['geometry'], 'NOF', 4)
+    places = [[n * 2, 0, 1, n * 2 + 1, 1, 1] for n in range(3)]
+    old = [op(n, f'1{n}0  Wall {"abc"[n] * 4}', 'contour2d', 2, [p]) for n, p in enumerate(places)]
+    now = [{**o, 'tool': '20'} for o in old]
+    comparison = compare.compare(program(*old), program(*now))
+    [tool] = comparison['summary']['tools']['now']
+    assert tool['note'] == 'replaces T2, 4 → 3 flutes'
+    assert [(t['number'], t['by']) for t in comparison['summary']['tools']['gone']] == [('T2', 'T20')]
+    assert [a['title'] for a in comparison['summary']['areas']] == ['Wall aaaa', 'Wall bbbb', 'Wall cccc']
+    page = report.build(comparison, {}, {})
+    assert page.count('<em>T2 → T20</em>') == 3 and 'class="side"' not in page   # one picture for each
+    # Still used elsewhere, so it was not replaced.
+    kept = compare.compare(program(*old), program(now[0], *old[1:]))['summary']['tools']
+    assert [t['note'] for t in kept['now'] if t['number'] == 'T20'] == ['']

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AppState } from '../types'
-import { fileLabel, firstChoice, saversTell } from '../utils'
+import { fileLabel } from '../utils'
 
 interface Props {
   state: AppState
@@ -9,25 +9,25 @@ interface Props {
   setTime: (time: string) => void
   who: string
   setWho: (who: string) => void
+  chosen: number | null
+  setChosen: (version: number | null) => void
 }
 
 type Way = 'open' | 'time' | 'version'
 
-export function VersionPicker({ state, run, time, setTime, who, setWho }: Props) {
+export function VersionPicker({ state, run, time, setTime, who, setWho, chosen, setChosen }: Props) {
   const { job, versions, olderOpen } = state
   const [way, setWay] = useState<Way>('time')
-  const [chosen, setChosen] = useState<number | null>(null)
 
   // An older one that is already open is the surest choice, then the list: no typing.
   const listed = versions.length > 0
   useEffect(() => setWay(olderOpen > 0 ? 'open' : listed ? 'version' : 'time'), [job?.id, olderOpen, listed])
-  useEffect(() => setChosen(firstChoice(versions)), [job?.id, versions.length])
 
   if (!job) {
     return <button onClick={() => run('get_state')}>Check again</button>
   }
 
-  const ready = way === 'open' ? olderOpen > 0 : way === 'time' ? time !== '' : chosen !== null
+  const ready = way === 'open' ? olderOpen > 0 : way === 'time' ? time !== '' : versions.some((v) => v.version === chosen)
   const compare = () => run('compare', way === 'version'
     ? { kind: way, version: chosen, who: who.trim() }
     : { kind: way, time, who: who.trim() })
@@ -51,7 +51,6 @@ export function VersionPicker({ state, run, time, setTime, who, setWho }: Props)
       {programmer}
     </div>
   )
-  const byWhom = saversTell(versions)
 
   return (
     <>
@@ -68,8 +67,9 @@ export function VersionPicker({ state, run, time, setTime, who, setWho }: Props)
         {listed && (
           <div>
             {choice('version', 'A saved version from this list')}
-            <p className="muted">Pick the programmer’s last save.{!byWhom && ` Fusion does not tell this add-in who
-              saved each one, so match the date and time with Fusion’s History (a second or two off is normal).`}</p>
+            <p className="muted">Find the programmer’s last save in Fusion’s History, under “Changed by”,
+              and pick the one with the same date and time here (a second or two off is normal). Fusion does not tell
+              add-ins who made each save.</p>
             {way === 'version' && (
               <>
                 <div className="versions">
@@ -78,9 +78,7 @@ export function VersionPicker({ state, run, time, setTime, who, setWho }: Props)
                       <input type="radio" name="version"
                         checked={v.version === chosen} onChange={() => setChosen(v.version)} />
                       <b>{v.saved_on}</b>
-                      {byWhom && <span>{v.saved_by}</span>}
                       <span className="muted">Version {v.version}{v.comment && `, ${v.comment}`}</span>
-                      {v.suggested && <span className="tag">Last saved by someone else</span>}
                     </label>
                   ))}
                 </div>

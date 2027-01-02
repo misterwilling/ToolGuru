@@ -1,15 +1,8 @@
-import type { AppState, Note, ProgramFile, Step, Version } from './types'
+import type { AppState, Note, ProgramFile, Step } from './types'
 
 export function isAppState(value: unknown): value is AppState {
   return typeof value === 'object' && value !== null
     && 'versions' in value && 'notes' in value
-}
-
-/** The numbered version to start on: the one Python thinks is the
- *  programmer's last, else the newest. */
-export function firstChoice(versions: Version[]): number | null {
-  const pick = versions.find((v) => v.suggested) ?? versions[0]
-  return pick ? pick.version : null
 }
 
 /** "Older version, saved by A, Jan 31, 2026, 2:05:09 AM" */
@@ -43,9 +36,4 @@ export function otherSetups(step: Step, steps: Step[]): string {
 /** A mark can be left from an area that is no longer there. */
 export function hiddenCount(areas: { id: string }[], notes: Record<string, Note>): number {
   return areas.filter((a) => notes[a.id]?.hidden).length
-}
-
-/** Fusion often names the same person for every save, which then says nothing. */
-export function saversTell(versions: Version[]): boolean {
-  return new Set(versions.map((v) => v.saved_by)).size > 1
 }

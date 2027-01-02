@@ -21,6 +21,7 @@ from camchanges_lib.guarded import items, quiet, short_type
 # Lines are always one pixel wide, so a small picture has the thicker ones.
 _WIDTH, _HEIGHT = 560, 420
 _WAIT_S = 4.0            # for Fusion to draw; it usually takes half a second
+_SETTLE_S = 0.8          # after a toolpath is switched off Fusion still gives the old picture for half of it
 _WORKSPACE = 'CAMEnvironment'
 # Checkboxes in Fusion itself, not in a document, so they are always put back.
 _RAPIDS = ('IronShowHideToolpathMovesLinks', 'IronShowHideToolpathMovesConnection')
@@ -43,23 +44,29 @@ def take(app: adsk.core.Application, copy: adsk.core.Document, shots: list[dict]
         ui.activeSelections.clear()
         cam = read_cam.cam_product(copy)
         opened = _Opened(copy, _show_only_the_part(app, copy, cam))
-        operations = {str(o.operationId): o for o in items(cam.allOperations)}
-        for number, shot in enumerate(shots):
+        bulbs = _Bulbs(items(cam.allOperations))
+        # Every write to a checkbox while drawn bodies show, even of the same value, leaves a
+        # grey veil over the pictures that follow. So few writes, and none while they show.
+        for number, shot in sorted(enumerate(shots), key=lambda s: s[1]['leads']):
             wanted = shot['operations']
-            if any(id_ not in operations for id_ in wanted):
+            if any(id_ not in bulbs.groups for id_ in wanted):
                 continue
             path = folder / f'{shot["side"]}-{number}.png'
             path.unlink(missing_ok=True)
+            other = [box for k, box in boxes.items() if box.isChecked != (k == _LEADS and shot['leads'])]
+            if other:
+                opened.hide()
+                for box in other:
+                    box.isChecked = not box.isChecked
             if not opened.show(shot['cut']):
                 shot['cut'] = None
-            # After the cut part is drawn, and only what differs: every write while it shows,
-            # even of the same value, leaves a grey veil over the pictures that follow.
-            for k, box in boxes.items():
-                if box.isChecked != (k == _LEADS and shot['leads']):
-                    box.isChecked = not box.isChecked
-            _aim(app.activeViewport, shot['cut']['camera'] if shot['cut'] else shot['camera'])
-            if _draw(app.activeViewport, operations, wanted, path):
-                taken[shot['id']] = str(path)
+            view = shot['cut']['camera'] if shot['cut'] else shot['camera']
+            # A large cutter can run well away from what was picked for it, outside the picture.
+            for extent in (1,) if shot['marks'] else (1, 2):
+                _aim(app.activeViewport, {**view, 'extent': view['extent'] * extent})
+                if _draw(app.activeViewport, bulbs, wanted, path):
+                    taken[shot['id']] = str(path)
+                    break
     finally:
         for k, box in boxes.items():
             box.isChecked = was[k]
@@ -68,19 +75,46 @@ def take(app: adsk.core.Application, copy: adsk.core.Document, shots: list[dict]
     return taken
 
 
-def _draw(viewport: adsk.core.Viewport, operations: dict, wanted: list[str], path: Path) -> bool:
+class _Bulbs:
+    """The toolpaths that show. One that was trimmed, or whose leads were edited, is drawn by
+    the operations Fusion keeps below it, and only while all of them are on."""
+    def __init__(self, operations: list) -> None:
+        self.groups: dict[str, list] = {}
+        self._off_at = time.monotonic()
+        for operation in operations:
+            owner = operation
+            while above := adsk.cam.Operation.cast(quiet(lambda: owner.parent)):
+                owner = above
+            self.groups.setdefault(str(owner.operationId), []).append(operation)
+            if operation.isLightBulbOn:
+                operation.isLightBulbOn = False
+
+    def switch(self, wanted: list[str], on: bool) -> None:
+        for id_ in wanted:
+            for operation in self.groups[id_]:
+                operation.isLightBulbOn = on
+        if not on:
+            self._off_at = time.monotonic()
+
+    def settled(self) -> bool:
+        return time.monotonic() - self._off_at > _SETTLE_S
+
+
+def _draw(viewport: adsk.core.Viewport, bulbs: _Bulbs, wanted: list[str], path: Path) -> bool:
     """Fusion can still show the last picture for a while, which would be a wrong one
     that looks right. So this waits for a steady view without toolpaths, then for
     another steady one with them."""
-    for operation in operations.values():
-        if operation.isLightBulbOn:
-            operation.isLightBulbOn = False
+    while not bulbs.settled():
+        adsk.doEvents()
+        time.sleep(0.05)
     plain = _steady(viewport, path, None)
     if not wanted:
         return bool(plain)
-    for id_ in wanted:
-        operations[id_].isLightBulbOn = True
-    return bool(plain and _steady(viewport, path, plain))
+    bulbs.switch(wanted, True)
+    try:
+        return bool(plain and _steady(viewport, path, plain))
+    finally:
+        bulbs.switch(wanted, False)
 
 
 def _steady(viewport: adsk.core.Viewport, path: Path, other_than: str | None) -> str:
@@ -164,31 +198,46 @@ def _part_of(root: adsk.fusion.Component, bodies: list, shown: set[str]) -> list
 
 
 class _Opened:
-    """Shows the part cut open. The halves are only drawn: the model is not changed."""
+    """Shows the part cut open, or whole where a linked design keeps its own dark color. What
+    shows is only drawn: the model is not changed."""
     def __init__(self, copy: adsk.core.Document, part: list[tuple]) -> None:
         self._copy, self._part = copy, part
         self._now: dict | None = None
         self._group: object = None
+        self._dark = any(not _is_own(body.parentComponent, copy) for body, _ in part)
 
     def show(self, cut: dict | None) -> bool:
         """False when it could not be cut; then the whole part shows."""
-        if cut == self._now:
+        if cut == self._now and (self._group or not (cut or self._dark)):
             return True
-        self._close()
-        if cut is None:
+        self.hide()
+        if cut is None and not self._dark:
             return True
         try:
             self._open(cut)
         except Exception:   # noqa: BLE001 - whatever Fusion refuses, the usual picture is there
-            self._close()
-            return False
+            self.hide()
+            if cut:
+                self.show(None)
+                return False
+            self._dark = False
         self._now = cut
         return True
 
-    def _open(self, cut: dict) -> None:
+    def _open(self, cut: dict | None) -> None:
         if not self._part:
             raise RuntimeError('the bodies of the part are not known')
         manager = adsk.fusion.TemporaryBRepManager.get()
+        halves = self._halves(manager, cut) if cut else [manager.copy(body) for body, _ in self._part]
+        self._group = read_design.design_of(self._copy).rootComponent.customGraphicsGroups.add()
+        diffuse, ambient, none = (adsk.core.Color.create(v, v, v, 255) for v in (150, 60, 0))
+        for half in halves:
+            self._group.addBRepBody(half).color = adsk.fusion.CustomGraphicsBasicMaterialColorEffect.create(
+                diffuse, ambient, none, none, 1, 1)
+        for _, hides in self._part:
+            hides.isLightBulbOn = False
+
+    def _halves(self, manager: object, cut: dict) -> list:
         size, normal, axis = cut['reach'], cut['normal'], cut['axis']
         middle = [a + n * size / 2 for a, n in zip(cut['at'], normal)]
         side = (axis[1] * normal[2] - axis[2] * normal[1], axis[2] * normal[0] - axis[0] * normal[2],
@@ -202,15 +251,9 @@ class _Opened:
             if not manager.booleanOperation(half, block, adsk.fusion.BooleanTypes.DifferenceBooleanType):
                 raise RuntimeError('the part was not cut')
             halves.append(half)
-        self._group = read_design.design_of(self._copy).rootComponent.customGraphicsGroups.add()
-        diffuse, ambient, none = (adsk.core.Color.create(v, v, v, 255) for v in (150, 60, 0))
-        for half in halves:
-            self._group.addBRepBody(half).color = adsk.fusion.CustomGraphicsBasicMaterialColorEffect.create(
-                diffuse, ambient, none, none, 1, 1)
-        for _, hides in self._part:
-            hides.isLightBulbOn = False
+        return halves
 
-    def _close(self) -> None:
+    def hide(self) -> None:
         if self._group:
             self._group.deleteMe()
             self._group = None

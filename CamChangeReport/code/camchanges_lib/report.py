@@ -31,6 +31,7 @@ _LEVELS = ({'cards': 24, 'size': 46, 'steps': 8, 'also': 4, 'names': 3},
 LEVELS = len(_LEVELS)
 _MOST_ROWS = 34          # in the table on page 1
 _FEW = 16                # areas that leave room for the check box below them on page 1
+_NAMED = 6               # areas of one tool that are told by name
 _ACROSS = 190.0          # mm between the margins
 _SMALLEST = 34.0         # mm, a picture that still reads; more of them take two rows
 _TAGS = {'new': 'New', 'changed': 'Edited', 'gone': 'Gone'}   # replaced is the usual
@@ -94,6 +95,7 @@ td { padding: 1.5pt 6pt 1.5pt 4pt; border-bottom: .5pt solid #cfd3d9; vertical-a
 .now .shot i { background: var(--new); }
 .empty { display: flex; align-items: center; justify-content: center; text-align: center; color: #555c67; font-size: 7.5pt; padding: 12pt 4pt 4pt; }
 .step b, .step span { display: block; } .step b { font-size: 8.3pt; margin-top: 2pt; } .step span { font-size: 7.6pt; color: #3c424c; }
+.step .tell { display: inline; font-size: 7pt; color: var(--new); text-transform: uppercase; } .step .tell.old { color: var(--old); }
 .step u { text-decoration: none; font-size: 7pt; font-weight: bold; color: var(--new); text-transform: uppercase; }
 .step em { font-style: normal; font-weight: bold; color: #15181d; background: #ffe9a8; text-decoration: underline; }
 .why { border-left: 3pt solid var(--main); background: var(--soft); padding: 2pt 4pt 2pt 6pt; margin-top: 4pt; font-size: 9.5pt; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -186,7 +188,7 @@ def _shop_note(notes: dict[str, dict]) -> str:
 def _points(summary: dict, hidden: set[str]) -> str:
     """What the table of areas does not show by itself."""
     points = [(lead, text) for lead, text in headlines(summary, hidden)
-              if lead in ('Part', 'Setup', 'Sides', 'Names')]
+              if lead in ('Part', 'Setup', 'Sides', 'Tools', 'Names')]
     cad = summary['cad']
     around = ', '.join(cad['other'][:4]) + (', and more' if len(cad['other']) > 4 else '')
     sizes = '; '.join(f'{d["label"].split(" (")[0]} {d["before"]} → {d["after"]}'
@@ -251,7 +253,7 @@ def _table(areas: list[dict]) -> str:
             f'{bar(a["timeBefore"], "before")}{bar(a["timeNow"], "now")}</td></tr>')
     rest = areas[_MOST_ROWS:]
     more = f'<p class="small">Also changed: {escape(", ".join(a["title"] for a in rest))}.</p>' if rest else ''
-    widths = ''.join(f'<col style="width:{w}%">' for w in (5, 20, 19, 36, 8, 12))
+    widths = ''.join(f'<col style="width:{w}%">' for w in (5, 27, 19, 29, 8, 12))
     return (f'{_band("At a glance")}<table class="glance"><colgroup>{widths}</colgroup><thead><tr><th></th><th>Area of the part</th>'
             '<th>Cutters before</th><th>Cutters now</th><th title="Operations">Ops</th><th>Time (now solid)</th></tr></thead>'
             f'<tbody>{rows}</tbody></table>{more}')
@@ -305,19 +307,20 @@ def _cards(areas: list[dict], pictures: dict[str, dict], summary: dict, caps: di
         if not inside:
             continue
         rows = _rows(inside, pictures, caps)
-        first = _intro(summary['unit']) if not out else ''
+        first = _intro(summary['unit'], any(views.pairs(a) for a in areas if a['id'] in keep)) if not out else ''
         if group == 'hole':
             rows.insert(0, _maps(inside, pictures))
-        out += (f'<section class="{group}"><div class="lead">{first}{_band(name, _group_sum(inside))}{rows[0]}</div>'
+        out += (f'<section class="{group}"><div class="lead">{first}{_band(name, _group_sum([a for a in areas if a['group'] == group]))}{rows[0]}</div>'
                 f'{"".join(rows[1:])}</section>')
     dropped = [f'{a["number"]} {a["title"]}' for a in areas if a['id'] not in keep]
     return out + (f'<p class="small"><b>Only in the table on page 1:</b> {escape(", ".join(dropped))}.</p>'
                   if dropped else '')
 
 
-def _intro(unit: str) -> str:
+def _intro(unit: str, edited: bool) -> str:
+    edited = ' In an area marked Edited, one picture shows how it is cut now.' if edited else ''
     return ('<p class="small" style="margin:8pt 0 0">Each picture is one step, numbered in the order it runs; “2 ×” means two operations alike. The steps under '
-            'Now replace the ones under Before. <em style="font-style:normal;font-weight:bold;background:#ffe9a8">Marked figures</em> '
+            f'Now replace the ones under Before.{edited} <em style="font-style:normal;font-weight:bold;background:#ffe9a8">Marked figures</em> '
             f'changed in a step that uses the same cutter as before. Lengths in {"inches" if unit == "in" else "mm"}, feeds in {unit}/min. Deep: maximum '
             'stepdown. Wide: optimal load. Stock: left on. Sides follow the axes of the model. '
             'Red rings mark cuts too small to see.<br><b>Toolpath colors:</b><i class="key" style="color:#2f55c8"></i>cutting'
@@ -349,13 +352,38 @@ def _rows(areas: list[dict], pictures: dict[str, dict], caps: dict) -> list[str]
     return out
 
 
+def _edited(pairs: list[tuple[dict, dict]], area: dict, pictures: dict[str, dict], caps: dict) -> str:
+    out, axes = '', {x for _, step in pairs for x in step['sides']}
+    for n, (old, new) in enumerate(pairs[:caps['steps']]):
+        swap = [' + '.join(s.get('numbers') or []) for s in (old, new)]
+        tool = f' <em>{escape(swap[0])} → {escape(swap[1])}</em>' if swap[0] != swap[1] else ''
+        was, now = (s['figures'].split(' · ') for s in (old, new))
+        lines = (f'<span>{_differ(was, now)}</span><span><b class="tell">Now</b> {_differ(now, was)}</span>'
+                 if was != now else f'<span>{escape(new["figures"])}</span>')
+        if was != now:
+            lines = lines.replace('<span>', '<span><b class="tell old">Before</b> ', 1)
+        where = f'<span>from {escape(" and ".join(new["sides"]))}</span>' if len(axes) > 1 and new['sides'] else ''
+        times = f'{new["times"]} × ' if new['times'] > 1 else ''
+        out += (f'<div class="step">{_picture(pictures.get(views.shot_id(area["id"], "now", area["now"].index(new))), n + 1)}'
+                f'<b>{times}{escape(new["method"])}, {escape(new["tool"])}{tool}</b>{lines}{where}</div>')
+    left = len(pairs) - caps['steps']
+    more = f'<p class="small">and {left} more step{"" if left == 1 else "s"}</p>' if left > 0 else ''
+    return f'<div class="side now"><div class="steps">{out}</div>{more}</div>'
+
+
+def _differ(these: list[str], those: list[str]) -> str:
+    return ' · '.join(f'<em>{escape(p)}</em>' if p not in those else escape(p) for p in these).replace(' F', '\u00a0F')
+
+
 def _shown(area: dict, side: str, caps: dict) -> int:
+    if side == 'before' and views.pairs(area):
+        return 0
     return min(len(area[side]), caps['steps'])
 
 
 def _size(row: list[dict], caps: dict) -> float:
     """How wide a picture can be for all steps of these areas side by side, in mm."""
-    steps = sum(_shown(a, side, caps) or 0.6 for a in row for side in ('before', 'now'))
+    steps = sum(_shown(a, side, caps) or (0 if views.pairs(a) else 0.6) for a in row for side in ('before', 'now'))
     # Around a card, between its sides, and between steps.
     used = len(row) * (3.4 + 1.5 + 4.4) + (len(row) - 1) * 2.9 + steps * 1.5
     return min((_ACROSS - used) / steps, caps['size'])
@@ -373,9 +401,11 @@ def _card(area: dict, pictures: dict[str, dict], caps: dict, size: float) -> str
         f'<span class="quiet">In Fusion: {escape(names)}</span>' if names else '') if p)
     likely = '' if area['sure'] else '<span class="quiet">likely match</span>'
     if any(id_.startswith(f'{area["id"]}|') and shot.get('cut') for id_, shot in pictures.items()):
-        likely += '<span class="quiet">the part is shown cut open through the middle</span>'
+        likely += f'<span class="quiet">{"cut open" if views.pairs(area) else "the part is shown cut open through the middle"}</span>'
     draw = drawn(area)
-    sides = ''.join(_side(area, side, pictures, draw, caps) for side in ('before', 'now'))
+    pairs = views.pairs(area)
+    sides = _edited(pairs, area, pictures, caps) if pairs else ''.join(
+        _side(area, side, pictures, draw, caps) for side in ('before', 'now'))
     return (f'<div class="card" style="--size:{size:.1f}mm"><div class="title"><span class="number">{area["number"]}</span>'
             f'<h3>{escape(area["title"])}</h3>{_tag(area)}{likely}<span class="sum">{escape(_sum(area))}</span></div>'
             f'<div class="sides">{sides}</div>'
@@ -556,11 +586,15 @@ def _tools(summary: dict, areas: list[dict]) -> str:
     found, by_title = summary['tools'], {a['title']: a for a in areas}
 
     def used(row: dict) -> str:
+        about = [a for t in row['used'] if (a := by_title.get(t))]
+        if len(about) > _NAMED:   # the numbers are enough then
+            return ' '.join(_badge(a) for a in about)
         return ''.join(f'<span class="use {a["group"]}"><span class="number">{a["number"]}</span> {escape(a["title"])}</span> '
-                       for t in row['used'] if (a := by_title.get(t)))
+                       for a in about)
 
-    def now_as(other: str) -> str:
-        return f', <b>now {escape(other)}</b>' if other else ''
+    def now_as(r: dict) -> str:
+        return (f', <b>now {escape(r["now"])}</b>' if r['now'] else
+                f', <b>replaced by {escape(r["by"])}</b>' if r.get('by') else '')
 
     def compared(note: str) -> str:
         return f'<b>{escape(note[:1].upper() + note[1:])}</b>' if note else 'New'
@@ -578,9 +612,9 @@ def _tools(summary: dict, areas: list[dict]) -> str:
                 f'</tr></thead><tbody>{body}</tbody></table>')
     gone = [r for r in found['gone'] if not r['used'] or by_title.keys() & set(r['used'])]
     if gone:
-        body = ''.join(f'<tr><td><b>{escape(r["number"])}</b></td><td>{escape(r["cutter"])}{now_as(r["now"])}</td><td>{used(r)}</td></tr>'
+        body = ''.join(f'<tr><td><b>{escape(r["number"])}</b></td><td>{escape(r["cutter"])}{now_as(r)}</td><td>{used(r)}</td></tr>'
                        for r in gone)
-        widths = ''.join(f'<col style="width:{w}%">' for w in (8, 24, 68))
+        widths = ''.join(f'<col style="width:{w}%">' for w in (8, 34, 58))
         out += (f'{_band("Tools no longer used", f"{len(gone)} tools")}<table class="tools"><colgroup>{widths}</colgroup>'
                 f'<thead><tr><th>Number</th><th>Cutter</th><th>Was used for</th></tr></thead><tbody>{body}</tbody></table>')
     return f'<section class="last">{out}</section>' if out else ''

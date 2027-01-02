@@ -11,6 +11,7 @@ export function App() {
   // Kept here, so that they are still filled in after looking at a comparison.
   const [time, setTime] = useState('')
   const [who, setWho] = useState('')
+  const [chosen, setChosen] = useState<number | null>(null)
 
   async function run(action: string, data?: unknown): Promise<void> {
     const result = await sendToFusion(action, data)
@@ -26,6 +27,9 @@ export function App() {
   function mark(id: string, change: Note): void {
     setState((s) => s && { ...s, notes: { ...s.notes, [id]: { ...s.notes[id], ...change } } })
   }
+
+  const jobId = state?.job?.id
+  useEffect(() => setChosen(null), [jobId])   // the version numbers are of one program
 
   const theme = state?.theme
   useEffect(() => {
@@ -67,7 +71,8 @@ export function App() {
 
       {!comparison && (busy
         ? <p className="muted">Leave Fusion alone until this is done. It switches between the two versions to take pictures.</p>
-        : <VersionPicker state={state} run={run} time={time} setTime={setTime} who={who} setWho={setWho} />)}
+        : <VersionPicker state={state} run={run} time={time} setTime={setTime} who={who} setWho={setWho}
+            chosen={chosen} setChosen={setChosen} />)}
       {comparison && (
         <>
           <p><b>{comparison.job}</b> <span className="muted">
