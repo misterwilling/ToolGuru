@@ -449,3 +449,22 @@ def test_a_tool_that_took_over_the_same_work_replaces_the_old_one(monkeypatch):
     # Still used elsewhere, so it was not replaced.
     kept = compare.compare(program(*old), program(now[0], *old[1:]))['summary']['tools']
     assert [t['note'] for t in kept['now'] if t['number'] == 'T20'] == ['']
+
+
+def test_two_kinds_of_work_at_one_place_are_both_named():
+    wall = [[2, 0, 0, 8, 1, 2]]
+    def both(feed):
+        return [op(1, '090  Offset pocket Y-', 'pocket2d', 2, wall, feed=feed), op(2, '100 Offset pocket Y+', 'pocket2d', 2, wall, feed=feed),
+                op(3, '220 Ball finish steep Y+', 'steep_and_shallow', 1, wall, feed=feed), op(4, '230 Ball finish steep Y-', 'steep_and_shallow', 1, wall, feed=feed)]
+    [area] = summed(both(20), both(30))['areas']
+    assert area['title'] == 'Offset pocket and ball finish steep'
+
+
+def test_other_feeds_and_formulas_are_not_told_beside_the_cutting_feed():
+    def wall(feed, tolerance):
+        made = op(1, 'Wall', 'contour2d', 2, [SLOT], feed=feed)
+        made['settings']['tool_feedEntry'] = {**made['settings']['tool_feedCutting'], 't': 'Lead-In Feedrate', 'e': f'{feed} * 2'}
+        made['settings']['tolerance'] = {'t': 'Tolerance', 's': True, 'v': tolerance, 'k': 1, 'e': f'tool_x * {tolerance}', 'w': True}
+        return [made]
+    [area] = summed(wall(20, .01), wall(30, .02))['areas']
+    assert len(area['also']) == 1 and area['also'][0].startswith('tolerance ') and 'formula' not in area['also'][0]

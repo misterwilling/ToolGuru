@@ -391,6 +391,8 @@ def _title(group: dict) -> str:
     if len(plain) == 1 and kind != 'hole':
         name = plain.pop()
         return name[:1].upper() + name[1:]
+    if kind == 'local' and (mixed := _by_role(records)):
+        return mixed
     names = [areas.words(r['op']['name']) for r in records]
     counts = Counter(word for found in names for word in found)
     enough = max(2, len(records) / 2) if len(records) > 1 else 1
@@ -402,6 +404,24 @@ def _title(group: dict) -> str:
     written = re.findall(r'[a-z]+', ' '.join(r['op']['name'] for r in records).lower())
     text = ' '.join(next((w for w in written if w.startswith(c)), c) for c in common).capitalize()
     return text if kind != 'hole' or 'hole' in common else f'{text} hole'
+
+
+def _by_role(records: list[dict]) -> str:
+    """'Offset pocket and ball steep shallow', where two kinds of work that are named
+    differently share one place."""
+    words: dict[str, list[set[str]]] = {}
+    for r in records:
+        words.setdefault(r['role'], []).append(set(areas.words(r['op']['name'])))
+    if len(words) != 2 or any(len(found) < 2 for found in words.values()):
+        return ''
+    shared = [set.intersection(*found) for found in words.values()]
+    if not all(shared) or shared[0] & shared[1]:
+        return ''
+    texts = []
+    for role in words:
+        names = [re.findall(r'[a-z]{3,}', r['op']['name'].lower()) for r in records if r['role'] == role]
+        texts.append(' '.join(w for w in dict.fromkeys(names[0]) if all(w in name for name in names)))
+    return f'{texts[0].capitalize()} and {texts[1]}'
 
 
 def _unnumbered(name: str) -> str:
@@ -497,14 +517,17 @@ def _also(lines: list[dict], before: list[dict], after: list[dict], side: _Side,
         alike and line['key'] in _WHEN_ALIKE
         or (not _in_steps(line['key']) if status == 'changed'
             else _rank(line['key']) < len(_ALSO) and line['op'] in same_job))]
-    shown = [line for line in shown if not line['key'].startswith('bottomHeight')]
+    # The cutting feed is told by the steps, and the other feeds follow from it.
+    shown = [line for line in shown if not line['key'].startswith('bottomHeight')
+             and (line['key'] in _WHEN_ALIKE or not line['key'].startswith('tool_feed'))]
     shown.sort(key=lambda line: _rank(line['key']))
     groups: dict[str, list[str]] = {}
     for line in shown:
         if 'different ones or in a different place' in line['after']:
             text = f"{_plain(line['label'])}: other geometry picked"
         else:
-            text = f"{_plain(line['label'])} {_minus(line['before'])} → {_minus(line['after'])}"
+            was_, now_ = (re.sub(r'\s*\(formula: .*\)$', '', line[k]) for k in ('before', 'after'))
+            text = f"{_plain(line['label'])} {_minus(was_)} → {_minus(now_)}"
         groups.setdefault(text, []).append(line['op'])
     several = len(after) > 1
     for r in after:
@@ -893,7 +916,9 @@ def _swaps(old: list[dict], new: list[dict], was: dict[tuple, dict], now: dict[t
 def _similar(a: dict, b: dict) -> bool:
     """The same kind of cutter, and not half the size: else it is another process."""
     sizes = diameter(a), diameter(b)
-    return (a.get('type') == b.get('type') or areas.pointed(a) and areas.pointed(b)) and (
+    ends = {'flat end mill', 'bull nose end mill'}
+    return (a.get('type') == b.get('type') or areas.pointed(a) and areas.pointed(b)
+            or {a.get('type'), b.get('type')} <= ends) and (
         None not in sizes and max(sizes) < 1.5 * min(sizes))
 
 

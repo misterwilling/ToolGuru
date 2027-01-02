@@ -434,10 +434,12 @@ def _made(method, tool, hole):
 def test_a_trimmed_toolpath_is_switched_with_what_fusion_keeps_below_it():
     made, trim, sub, other = (adaptive(n, 'A') for n in (4, 59, 60, 5))
     made.parent, trim.parent, sub.parent = f.setup(2, 'S', []), made, trim
+    trim.isLightBulbOn = False
+    trim.strategy = 'toolpath_trim'   # switched on it would draw its box
     bulbs = pictures._Bulbs([made, trim, sub, other])
     assert sorted(bulbs.groups) == ['4', '5']
     bulbs.switch(['4'], True)
-    assert [o.isLightBulbOn for o in (made, trim, sub, other)] == [True, True, True, False]
+    assert [o.isLightBulbOn for o in (made, trim, sub, other)] == [True, False, True, False]
 
 
 def test_a_hole_is_drawn_as_wide_as_each_step_leaves_it():

@@ -9,6 +9,7 @@ most six pages; the Fusion file has the details.
 from __future__ import annotations
 
 import base64
+import re
 from html import escape
 from pathlib import Path
 
@@ -372,7 +373,15 @@ def _edited(pairs: list[tuple[dict, dict]], area: dict, pictures: dict[str, dict
 
 
 def _differ(these: list[str], those: list[str]) -> str:
-    return ' · '.join(f'<em>{escape(p)}</em>' if p not in those else escape(p) for p in these).replace(' F', '\u00a0F')
+    known = {word for p in those for word in p.split()}
+
+    def marked(part: str) -> str:
+        if part in those:
+            return escape(part)
+        if re.match(r'S\d+ F', part):   # one of the two can be as it was
+            return '\u00a0'.join(escape(w) if w in known else f'<em>{escape(w)}</em>' for w in part.split())
+        return f'<em>{escape(part)}</em>'
+    return ' · '.join(marked(p) for p in these)
 
 
 def _shown(area: dict, side: str, caps: dict) -> int:

@@ -20,6 +20,7 @@ _LEADS_TELL = ('outside', 'wall', 'edge')
 _MARGIN = 1.4            # around what is cut, because the tool runs outside of it
 SHAPE = 3 / 4            # of a picture, height to width; Fusion fits the height
 _CONTEXT = 0.2           # a small feature is shown with this much of the part
+_CONTEXT_CUT = 0.17      # cut open it can be closer
 _SMALL = 0.3             # of the part's size: seen from closer and nearly along the tool
 # From the front, right and above: the usual "iso" corner view.
 _CORNER = (1 / math.sqrt(3), -1 / math.sqrt(3), 1 / math.sqrt(3))
@@ -78,8 +79,8 @@ def pairs(area: dict) -> list[tuple[dict, dict]] | None:
 
 def _shot(id_: str, version: str, camera: dict, operations: tuple | list = (), *,
           toolpaths: bool = True, leads: bool = False, missing: str = '', marks: tuple | list = (), lines: tuple | list = (),
-          seen: str = '', cut: dict | None = None) -> dict:
-    return {'id': id_, 'side': version, 'camera': camera, 'operations': list(operations),
+          seen: str = '', cut: dict | None = None, wide: dict | None = None) -> dict:
+    return {'id': id_, 'side': version, 'camera': camera, 'wide': wide, 'operations': list(operations),
             'toolpaths': toolpaths, 'leads': leads, 'missing': missing, 'marks': list(marks), 'lines': list(lines), 'seen': seen,
             'cut': cut}
 
@@ -102,7 +103,8 @@ def _of_area(area: dict, part: list[float]) -> list[dict]:
             shots.append(_shot(
                 shot_id(area['id'], side, n), version, camera,
                 [] if stale else [p['id'] for p in step['paths']], leads=area['kind'] in _LEADS_TELL,
-                missing='toolpath out of date or missing' if stale else '', marks=small, cut=cut))
+                missing='toolpath out of date or missing' if stale else '', marks=small, cut=cut,
+                wide=_camera(part, _axis(step['paths']), part)))
     return shots
 
 
@@ -121,7 +123,8 @@ def _cut(area: dict, frame: list[float], part: list[float]) -> dict | None:
     right = _cross(axis, normal)
     middle = [(frame[k] + frame[k + 3]) / 2 for k in range(3)]
     way = [0.15 * right[k] + 0.3 * axis[k] + 0.94 * normal[k] for k in range(3)]
-    length, extent = math.hypot(*way), _size(frame) * 1.55
+    length = math.hypot(*way)
+    extent = max(_size(frame) * 1.55, math.dist(part[:3], part[3:]) * _CONTEXT_CUT)
     return {'at': middle, 'normal': list(normal), 'axis': list(axis), 'reach': _size(part) * 4,
             'camera': {'target': middle, 'eye': [middle[k] + way[k] / length * extent * 3 for k in range(3)],
                        'up': list(axis), 'extent': extent}}

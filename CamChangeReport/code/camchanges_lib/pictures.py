@@ -62,8 +62,9 @@ def take(app: adsk.core.Application, copy: adsk.core.Document, shots: list[dict]
                 shot['cut'] = None
             view = shot['cut']['camera'] if shot['cut'] else shot['camera']
             # A large cutter can run well away from what was picked for it, outside the picture.
-            for extent in (1,) if shot['marks'] else (1, 2):
-                _aim(app.activeViewport, {**view, 'extent': view['extent'] * extent})
+            # Then the whole part is shown.
+            for camera in (view,) if shot['marks'] or not shot.get('wide') else (view, shot['wide']):
+                _aim(app.activeViewport, camera)
                 if _draw(app.activeViewport, bulbs, wanted, path):
                     taken[shot['id']] = str(path)
                     break
@@ -82,6 +83,8 @@ class _Bulbs:
         self.groups: dict[str, list] = {}
         self._off_at = time.monotonic()
         for operation in operations:
+            if operation.strategy == 'toolpath_trim':
+                continue   # Fusion draws the box it was trimmed with, and the path shows without it
             owner = operation
             while above := adsk.cam.Operation.cast(quiet(lambda: owner.parent)):
                 owner = above
